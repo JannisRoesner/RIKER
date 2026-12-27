@@ -89,15 +89,19 @@ docker run --rm -v riker-prints:/prints -v ${PWD}:/backup alpine tar xzf /backup
 
 ### Sicherheit im Betrieb
 
-Nur der Admin-Bereich verlangt von sich aus eine Anmeldung. Bestellen, Bezahlen, Küche, Abrechnungszettel und die SPOCK2-Schnittstelle sind für jeden offen, der RIKER erreicht. Deshalb eine der beiden Varianten nutzen:
+Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter und (falls aktiviert) Gast-Bestellungen erreichbar. Alles andere braucht einen dieser Zugänge:
 
-- **Eigenes Netz:** RIKER ist nur in einem passwortgeschützten Netz erreichbar, in dem nur Bediengeräte und SPOCK2 sind. Auch der Reverse Proxy darf dann keine Anfragen aus dem Internet annehmen.
-- **Zugangspasswort:** `ACCESS_PASSWORD` setzen. Browser fragen es einmal ab (Benutzername beliebig). In SPOCK2 genügt es, die RIKER-URL in den Einstellungen zu ändern: `https://kasse:<passwort>@riker.example.de`. Nur Buchstaben, Ziffern, `-` und `_` verwenden, damit die URL gültig bleibt. Die Gäste-Bestellung funktioniert dann nur mit diesem Passwort.
+| Zugang | Darf | Einrichten |
+| --- | --- | --- |
+| Admin-Passwort | alles | `ADMIN_PASSWORD` oder Admin-Bereich |
+| Kassen-Passwort | Bestellen, Bezahlen, Küche | Admin → Zugänge |
+| API-Token für SPOCK2 | Bestellungen und Abrechnungszettel lesen, Druck und Erledigt melden | Admin → Zugänge, dann in SPOCK2 (ab 0.1.17) unter Einstellungen → APIs eintragen |
+
+Solange kein Kassen-Passwort gesetzt ist, funktioniert nur das Admin-Passwort. Ohne Token bekommt SPOCK2 keine Bestellungen.
 
 | Variable | Standard | Zweck |
 | --- | --- | --- |
 | `ADMIN_PASSWORD` | leer | Admin-Passwort (siehe oben) |
-| `ACCESS_PASSWORD` | leer | Zugangspasswort für die gesamte Kasse und SPOCK2 (siehe oben). Nur zusammen mit HTTPS sinnvoll |
 | `RIKER_BIND` | `0.0.0.0` | Adresse, auf der Docker Port 3000 öffnet. `127.0.0.1`, wenn ein Proxy auf demselben Rechner läuft (nur Compose) |
 | `TRUST_PROXY` | leer | Hinter einem HTTPS-Proxy: Anzahl der Proxys, meist `1`. Nur dann setzen, wenn RIKER ausschließlich über den Proxy erreichbar ist |
 | `SESSION_SECRET` | automatisch | Wird sonst einmalig erzeugt und in der Datenbank gespeichert |
@@ -157,7 +161,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
 - POST `/api/orders/:id/complete` — Bestellung als erledigt markieren. Mit Body `{ station }` nur für diese Station (siehe unten)
-- GET `/api/settlements?status=open|complete` — Abrechnungszettel für Spock2 (öffentlicher Poll, analog zu offenen Bestellungen)
+- GET `/api/settlements?status=open|complete` — Abrechnungszettel für Spock2 (analog zu offenen Bestellungen)
 - POST `/api/settlements/:id/complete` — Zettel als gedruckt/erledigt markieren
 
 #### Mehrere SPOCK2-Stationen (z. B. Küche + Theke)
@@ -175,17 +179,23 @@ Ohne `auto` schließt eine Bestellung, wenn jede Station, die sie gedruckt hat, 
 Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim Admin-Reset mit gelöscht.
 
 #### Tisch-Service (Bezahlen)
-- GET `/api/tables` — verfügbare Tische (öffentlich)
+- GET `/api/tables` — verfügbare Tische
 - GET `/api/settings` — öffentliche Feature-Flags, z. B. `{ guestOrderingEnabled }`
 - GET `/api/tables/:number/items` — offene Einheiten eines Tisches (qty expandiert)
 - POST `/api/tables/:number/pay-items` — `{ itemIds:["<order_item_id>-<index>", ...] }`
 
-#### Authentifizierung (nur Admin)
-- POST `/api/auth/login` — `{ password }` setzt Admin-Session
-- POST `/api/auth/logout` — Admin-Session beenden
-- GET `/api/auth/status` — `{ authenticated: boolean }`
+#### Authentifizierung
+Sitzungs-Cookie nach dem Login oder für SPOCK2 `Authorization: Bearer <token>`. Fehlt beides, antworten geschützte Endpunkte mit 401.
+- POST `/api/auth/login` — `{ password }` mit Kassen- oder Admin-Passwort, Antwort `{ success, admin }`. Mit `role: "admin"` gilt nur das Admin-Passwort
+- POST `/api/auth/logout` — Sitzung beenden
+- GET `/api/auth/status` — `{ authenticated, staff }` (`authenticated` = Admin)
 - POST `/api/auth/change-password` — `{ currentPassword, newPassword }` Passwort ändern (mindestens 12 Zeichen, meldet andere Geräte ab)
 - Nach 10 Fehlversuchen in 5 Minuten antwortet der Login für diese Adresse mit 429
+
+#### Admin Zugänge
+- GET `/api/admin/access` — `{ staffPasswordSet, deviceTokenSet }`
+- POST `/api/admin/staff-password` — `{ password }` setzt das Kassen-Passwort (mindestens 8 Zeichen)
+- POST `/api/admin/device-token` — erzeugt ein neues SPOCK2-Token und macht das alte ungültig
 
 #### Admin Stammdaten
 - GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten

@@ -6,6 +6,7 @@ const scrypt = promisify(crypto.scrypt);
 const HASH_PREFIX = 'scrypt$';
 const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
 const MIN_PASSWORD_LENGTH = 12;
+const MIN_STAFF_PASSWORD_LENGTH = 8;
 
 async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
@@ -187,26 +188,22 @@ function securityHeaders(req, res, next) {
   next();
 }
 
-// Optionaler Zugangsschutz für alles (HTTP Basic Auth), wenn RIKER über das
-// Internet erreichbar ist. SPOCK2 braucht dafür nur die Zugangsdaten in der
-// RIKER-URL: https://kasse:<passwort>@riker.example.de
-// Der Benutzername ist beliebig.
-function requireAccessPassword(accessPassword) {
-  const digest = value => crypto.createHash('sha256').update(value).digest();
-  const expected = digest(accessPassword);
-  return (req, res, next) => {
-    const [scheme, encoded] = (req.headers.authorization || '').split(' ');
-    if (/^basic$/i.test(scheme) && encoded) {
-      const credentials = Buffer.from(encoded, 'base64').toString('utf8');
-      const password = credentials.slice(credentials.indexOf(':') + 1);
-      if (crypto.timingSafeEqual(digest(password), expected)) return next();
-    }
-    // Der Healthcheck im Container liest nur die Speisekarte
-    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
-    if (local && req.method === 'GET' && req.path === '/api/menu') return next();
-    res.setHeader('WWW-Authenticate', 'Basic realm="RIKER", charset="UTF-8"');
-    res.status(401).json({ error: 'Zugangspasswort erforderlich' });
-  };
+// Token für SPOCK2 (Authorization: Bearer …). Es hat 256 Bit Zufall, deshalb
+// reicht ein einfacher Hash ohne Salt.
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function createDeviceToken() {
+  return `riker_${crypto.randomBytes(32).toString('base64url')}`;
+}
+
+async function verifyDeviceToken(db, authorization) {
+  const match = /^Bearer\s+(\S+)$/i.exec(authorization || '');
+  if (!match) return false;
+  const stored = await getSetting(db, 'device_token');
+  if (!stored) return false;
+  return crypto.timingSafeEqual(Buffer.from(hashToken(match[1])), Buffer.from(stored));
 }
 
 // Schreibzugriffe, die eine fremde Website im Browser auslöst. Andere Clients
@@ -227,16 +224,20 @@ function parseTrustProxy(value) {
 
 module.exports = {
   MIN_PASSWORD_LENGTH,
+  MIN_STAFF_PASSWORD_LENGTH,
   SESSION_MAX_AGE_MS,
   SqliteSessionStore,
   blockCrossSiteWrites,
   createAttemptLimiter,
+  createDeviceToken,
+  getSetting,
   hashPassword,
+  hashToken,
   initAdminPassword,
   parseTrustProxy,
-  requireAccessPassword,
   resolveSessionSecret,
   securityHeaders,
   setSetting,
+  verifyDeviceToken,
   verifyPassword
 };

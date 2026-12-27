@@ -264,18 +264,13 @@ async function start() {
   await security.initAdminPassword(db, process.env.ADMIN_PASSWORD);
   const sessionStore = new security.SqliteSessionStore(db);
   const loginLimiter = security.createAttemptLimiter();
+  const guestOrderLimiter = security.createAttemptLimiter({ max: 30 });
 
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', security.parseTrustProxy(process.env.TRUST_PROXY));
   app.use(security.securityHeaders);
   app.use(security.blockCrossSiteWrites);
-  if (process.env.ACCESS_PASSWORD) {
-    if (process.env.ACCESS_PASSWORD.length < security.MIN_PASSWORD_LENGTH) {
-      console.warn(`WARNUNG: ACCESS_PASSWORD ist kürzer als ${security.MIN_PASSWORD_LENGTH} Zeichen.`);
-    }
-    app.use(security.requireAccessPassword(process.env.ACCESS_PASSWORD));
-  }
   // Die Oberfläche kommt vom selben Server und braucht kein CORS
   if (process.env.CORS_ORIGIN) {
     app.use(cors({ origin: process.env.CORS_ORIGIN.split(',').map(o => o.trim()).filter(Boolean) }));
@@ -307,8 +302,23 @@ async function start() {
 
   // API
   async function checkAdminPassword(password) {
-    const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'admin_password');
-    return security.verifyPassword(password, row && row.value);
+    return security.verifyPassword(password, await security.getSetting(db, 'admin_password'));
+  }
+
+  // Personal: angemeldet mit dem Kassen- oder dem Admin-Passwort
+  function isStaff(req) {
+    return !!(req.session && (req.session.staff || req.session.authenticated));
+  }
+
+  function requireStaff(req, res, next) {
+    if (isStaff(req)) return next();
+    res.status(401).json({ error: 'Nicht angemeldet' });
+  }
+
+  // Routen, die auch SPOCK2 mit seinem Token nutzt
+  async function requireStaffOrDevice(req, res, next) {
+    if (isStaff(req) || await security.verifyDeviceToken(db, req.headers.authorization)) return next();
+    res.status(401).json({ error: 'Anmeldung oder gültiges API-Token erforderlich' });
   }
 
   function rejectTooManyAttempts(req, res) {
@@ -320,21 +330,26 @@ async function start() {
   }
 
   app.post('/api/auth/login', async (req, res) => {
-    const { password } = req.body || {};
+    // role "admin": Anmeldung im Admin-Bereich, das Kassen-Passwort reicht nicht
+    const { password, role } = req.body || {};
     if (!password || typeof password !== 'string') {
       return res.status(400).json({ error: 'Passwort erforderlich' });
     }
     if (rejectTooManyAttempts(req, res)) return;
-    if (!await checkAdminPassword(password)) {
+    const admin = await checkAdminPassword(password);
+    const staff = admin || (role !== 'admin'
+      && await security.verifyPassword(password, await security.getSetting(db, 'staff_password')));
+    if (!staff) {
       return res.status(401).json({ error: 'Falsches Passwort' });
     }
     loginLimiter.reset(req.ip);
     req.session.regenerate((regenerateErr) => {
       if (regenerateErr) return res.status(500).json({ error: 'Session-Fehler' });
-      req.session.authenticated = true;
+      req.session.staff = true;
+      req.session.authenticated = admin;
       req.session.save((err) => {
         if (err) return res.status(500).json({ error: 'Session-Fehler' });
-        res.json({ success: true });
+        res.json({ success: true, admin });
       });
     });
   });
@@ -347,7 +362,7 @@ async function start() {
   });
 
   app.get('/api/auth/status', (req, res) => {
-    res.json({ authenticated: !!req.session.authenticated });
+    res.json({ authenticated: !!req.session.authenticated, staff: isStaff(req) });
   });
 
   app.post('/api/auth/change-password', async (req, res) => {
@@ -391,6 +406,8 @@ async function start() {
   app.post('/api/orders', async (req, res) => {
     try {
       const { tableNumber: rawTableNumber, items: rawItems, waiter, guest, customerName } = req.body || {};
+      // Ohne Anmeldung sind nur Gast-Bestellungen möglich
+      if (!guest && !isStaff(req)) return res.status(401).json({ error: 'Nicht angemeldet' });
       if (!rawTableNumber || !Array.isArray(rawItems) || rawItems.length === 0) return res.status(400).json({ error: 'tableNumber and items required' });
       const tableNumber = cleanText(rawTableNumber);
       const items = parseItems(rawItems);
@@ -403,6 +420,9 @@ async function start() {
         const setting = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
         if (!setting || setting.value !== '1') {
           return res.status(403).json({ error: 'Gäste-Bestellung ist deaktiviert' });
+        }
+        if (!isStaff(req) && guestOrderLimiter.take(req.ip)) {
+          return res.status(429).json({ error: 'Zu viele Bestellungen. Bitte wende dich an das Personal.' });
         }
         const name = cleanName(customerName);
         if (!name) return res.status(400).json({ error: 'Name erforderlich' });
@@ -540,7 +560,7 @@ async function start() {
   //                                        bestätigt hat. Damit holt ein Client
   //                                        nach einem Ausfall auch Bestellungen
   //                                        nach, die inzwischen bezahlt/erledigt sind.
-  app.get('/api/orders', async (req, res) => {
+  app.get('/api/orders', requireStaffOrDevice, async (req, res) => {
     const { status } = req.query;
     const parsed = parseStation(req.query.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -574,8 +594,8 @@ async function start() {
     res.json(rows);
   });
 
-  // Public endpoint for table selection (Bestellen + Bezahlen)
-  app.get('/api/tables', async (req, res) => {
+  // Table selection (Bestellen + Bezahlen)
+  app.get('/api/tables', requireStaff, async (req, res) => {
     try {
       const rows = await db.all('SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC, number ASC');
       res.json(rows);
@@ -602,6 +622,35 @@ async function start() {
   }
 
   app.use('/api/admin', requireAdminAuth);
+
+  // Zugänge: Kassen-Passwort fürs Personal, API-Token für SPOCK2
+  app.get('/api/admin/access', async (req, res) => {
+    res.json({
+      staffPasswordSet: !!await security.getSetting(db, 'staff_password'),
+      deviceTokenSet: !!await security.getSetting(db, 'device_token')
+    });
+  });
+
+  app.post('/api/admin/staff-password', async (req, res) => {
+    const { password } = req.body || {};
+    const min = security.MIN_STAFF_PASSWORD_LENGTH;
+    if (typeof password !== 'string' || password.length < min) {
+      return res.status(400).json({ error: `Das Kassen-Passwort braucht mindestens ${min} Zeichen` });
+    }
+    if (await checkAdminPassword(password)) {
+      return res.status(400).json({ error: 'Das Kassen-Passwort muss sich vom Admin-Passwort unterscheiden' });
+    }
+    await security.setSetting(db, 'staff_password', await security.hashPassword(password));
+    await sessionStore.destroyOthers(req.sessionID);
+    res.json({ success: true });
+  });
+
+  // Ersetzt ein vorhandenes Token. Der Klartext steht nur in dieser Antwort.
+  app.post('/api/admin/device-token', async (req, res) => {
+    const token = security.createDeviceToken();
+    await security.setSetting(db, 'device_token', security.hashToken(token));
+    res.json({ token });
+  });
 
   // Admin endpoints: categories, items, tables
   app.get('/api/admin/categories', async (req, res) => {
@@ -715,7 +764,7 @@ async function start() {
     res.json({ ok: true });
   });
 
-  app.post('/api/orders/:id/pay', async (req, res) => {
+  app.post('/api/orders/:id/pay', requireStaff, async (req, res) => {
     const id = req.params.id;
     await db.run('UPDATE orders SET status = ? WHERE id = ?', 'paid', id);
     res.json({ ok: true });
@@ -723,7 +772,7 @@ async function start() {
 
   // Fähigkeiten + Epoche für SPOCK2. Die Epoche ändert sich beim Admin-Reset,
   // damit Stationen erkennen, dass Order-IDs wieder bei 1 beginnen.
-  app.get('/api/station-info', async (req, res) => {
+  app.get('/api/station-info', requireStaffOrDevice, async (req, res) => {
     try {
       const epoch = await db.get('SELECT value FROM app_settings WHERE key = ?', 'orders_epoch');
       const max = await db.get('SELECT MAX(id) AS maxId FROM orders');
@@ -738,7 +787,7 @@ async function start() {
   // { station, skipped: true }: Bestellung hat nichts für diese Station. Sie
   // verlässt den Feed und gilt für die Station sofort als erledigt, damit sie
   // das Schließen der Bestellung nicht blockiert.
-  app.post('/api/orders/:id/printed', async (req, res) => {
+  app.post('/api/orders/:id/printed', requireStaffOrDevice, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid id' });
     const parsed = parseStation(req.body && req.body.station);
@@ -774,7 +823,7 @@ async function start() {
   // "complete", wenn jede beteiligte Station fertig ist (siehe maybeCompleteOrder).
   // Mit { station, auto: true } ("Auto-Erledigt nach Druck"): Für diese
   // Bestellung zählt bei allen Stationen schon der Druck als erledigt.
-  app.post('/api/orders/:id/complete', async (req, res) => {
+  app.post('/api/orders/:id/complete', requireStaffOrDevice, async (req, res) => {
     const id = req.params.id;
     const parsed = parseStation(req.body && req.body.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -811,8 +860,8 @@ async function start() {
     };
   }
 
-  // Public poll for Spock2 — same pattern as GET /api/orders?status=open
-  app.get('/api/settlements', async (req, res) => {
+  // Poll for Spock2 — same pattern as GET /api/orders?status=open
+  app.get('/api/settlements', requireStaffOrDevice, async (req, res) => {
     try {
       const { status } = req.query;
       const rows = status
@@ -830,7 +879,7 @@ async function start() {
     }
   });
 
-  app.post('/api/settlements/:id/complete', async (req, res) => {
+  app.post('/api/settlements/:id/complete', requireStaffOrDevice, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'invalid id' });
@@ -850,7 +899,7 @@ async function start() {
   });
 
   // Pay selected order_items for an order (body: { itemIds: [1,2,3] })
-  app.post('/api/orders/:id/pay-items', async (req, res) => {
+  app.post('/api/orders/:id/pay-items', requireStaff, async (req, res) => {
     const orderId = req.params.id;
     const { itemIds } = req.body;
     if (!Array.isArray(itemIds) || itemIds.length === 0) return res.status(400).json({ error: 'itemIds required' });
@@ -873,7 +922,7 @@ async function start() {
 
   // Combined view of unpaid items for a table across all orders
   // Returns each item individually (qty expanded to separate rows) for fine-grained payment selection
-  app.get('/api/tables/:number/items', async (req, res) => {
+  app.get('/api/tables/:number/items', requireStaff, async (req, res) => {
     const tableNumber = req.params.number;
     try {
       const rows = await db.all(
@@ -913,7 +962,7 @@ async function start() {
 
   // Pay selected items across all orders of a table
   // Expects itemIds array with format ["123-0", "123-1", ...] where 123 is order_item_id
-  app.post('/api/tables/:number/pay-items', async (req, res) => {
+  app.post('/api/tables/:number/pay-items', requireStaff, async (req, res) => {
     const tableNumber = req.params.number;
     const { itemIds } = req.body;
     if (!Array.isArray(itemIds) || itemIds.length === 0) return res.status(400).json({ error: 'itemIds required' });

@@ -9,8 +9,6 @@ services:
       - NODE_ENV=production
       # Ohne ADMIN_PASSWORD erzeugt RIKER beim ersten Start eines (docker logs riker)
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
-      # Zugangspasswort für die ganze Kasse, nötig bei Zugriff aus dem Internet
-      - ACCESS_PASSWORD=${ACCESS_PASSWORD:-}
       # Nur hinter einem HTTPS-Proxy setzen, z. B. 1
       - TRUST_PROXY=${TRUST_PROXY:-}
     ports:

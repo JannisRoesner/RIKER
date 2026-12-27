@@ -20,6 +20,18 @@ function check(name, cond, extra) {
 }
 
 async function main() {
+  // Alle Prüfungen laufen angemeldet; anon() ist ein Zugriff ohne Anmeldung
+  const anon = globalThis.fetch;
+  let sessionCookie = '';
+  const fetch = (url, options = {}) => anon(url, { ...options, headers: { Cookie: sessionCookie, ...options.headers } });
+
+  // --- Auth ---
+  let r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: ADMIN_PASSWORD }) });
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  check('POST /api/auth/login 200 + cookie', r.status === 200 && !!cookie);
+  sessionCookie = cookie;
+  const auth = { Cookie: cookie, 'Content-Type': 'application/json' };
+
   // --- Public endpoints ---
   const menu = await (await fetch(base + '/api/menu')).json();
   check('GET /api/menu is array', Array.isArray(menu), `categories=${menu.length}`);
@@ -28,15 +40,22 @@ async function main() {
   const pub = await (await fetch(base + '/api/settings')).json();
   check('GET /api/settings has guestOrderingEnabled', typeof pub.guestOrderingEnabled === 'boolean');
 
-  // --- Auth ---
-  let r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: ADMIN_PASSWORD }) });
-  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
-  check('POST /api/auth/login 200 + cookie', r.status === 200 && !!cookie);
-  const auth = { Cookie: cookie, 'Content-Type': 'application/json' };
-
   // Admin gate without cookie -> 401
-  r = await fetch(base + '/api/admin/items');
+  r = await anon(base + '/api/admin/items');
   check('admin gate rejects anonymous (401)', r.status === 401, `status=${r.status}`);
+
+  // --- Access control ---
+  for (const [method, url] of [
+    ['GET', '/api/orders'], ['GET', '/api/tables'], ['GET', '/api/tables/1/items'], ['GET', '/api/settlements'],
+    ['GET', '/api/station-info'], ['POST', '/api/orders'], ['POST', '/api/orders/1/pay'], ['POST', '/api/orders/1/pay-items'],
+    ['POST', '/api/orders/1/printed'], ['POST', '/api/orders/1/complete'], ['POST', '/api/settlements/1/complete'],
+    ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/device-token']
+  ]) {
+    r = await anon(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
+    check(`${method} ${url} rejects anonymous (401)`, r.status === 401, `status=${r.status}`);
+  }
+  r = await anon(base + '/api/orders', { headers: { Authorization: 'Bearer falsch' } });
+  check('wrong device token rejected (401)', r.status === 401);
 
   // --- Reports ---
   r = await fetch(base + '/api/admin/reports/timeseries', { headers: { Cookie: cookie } });
