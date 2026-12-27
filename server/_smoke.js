@@ -1,12 +1,13 @@
 // Reusable regression smoke test for RIKER. Run against a live server:
-//   $env:PORT=3999; node index.js   (in one terminal)
-//   node _smoke.js 3999              (in another)
+//   $env:PORT=3999; $env:ADMIN_PASSWORD="smoke-test-passwort"; node index.js   (in one terminal)
+//   $env:ADMIN_PASSWORD="smoke-test-passwort"; node _smoke.js 3999              (in another)
 // Exits non-zero if any check fails. Cleans up the test order it creates.
 const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
 const path = require('path');
 
 const PORT = process.argv[2] || process.env.SMOKE_PORT || '3999';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'smoke-test-passwort';
 const base = `http://localhost:${PORT}`;
 const DB_FILE = path.join(__dirname, '..', 'data', 'db.sqlite');
 
@@ -28,7 +29,7 @@ async function main() {
   check('GET /api/settings has guestOrderingEnabled', typeof pub.guestOrderingEnabled === 'boolean');
 
   // --- Auth ---
-  let r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'admin' }) });
+  let r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: ADMIN_PASSWORD }) });
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
   check('POST /api/auth/login 200 + cookie', r.status === 200 && !!cookie);
   const auth = { Cookie: cookie, 'Content-Type': 'application/json' };
@@ -117,6 +118,20 @@ async function main() {
     await fetch(base + '/api/admin/settings', { method: 'POST', headers: auth, body: JSON.stringify({ guestOrderingEnabled: false }) });
     r = await fetch(base + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1 }], guest: true, customerName: 'Blocked' }) });
     check('guest order rejected when disabled (403)', r.status === 403, `status=${r.status}`);
+
+    // --- Input validation ---
+    const postOrder = (body) => fetch(base + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const countOrders = async () => (await db.get('SELECT COUNT(*) AS n FROM orders')).n;
+    const before = await countOrders();
+    for (const qty of [-5, 0, 0.5, 500000000, 'abc']) {
+      r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty }] });
+      check(`order with qty ${qty} rejected (400)`, r.status === 400, `status=${r.status}`);
+    }
+    r = await postOrder({ tableNumber: 'gibt-es-nicht', items: [{ id: firstItem.id, qty: 1 }] });
+    check('order for unknown table rejected (400)', r.status === 400, `status=${r.status}`);
+    r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1 }, { id: 99999999, qty: 1 }] });
+    check('order with unknown item rejected (400)', r.status === 400, `status=${r.status}`);
+    check('rejected orders leave nothing behind', (await countOrders()) === before);
 
     // --- Station print ack / per-station complete (SPOCK2 multi-station) ---
     const sid = createdOrderId;

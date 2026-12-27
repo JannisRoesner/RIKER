@@ -355,7 +355,8 @@ function StaffApp() {
     }
     const body = { tableNumber: table, items: grouped, waiter }
     const res = await fetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    const data = await res.json()
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { alert(data.error || 'Bestellung fehlgeschlagen'); return }
     alert('Bestellung gesendet — Nr. ' + data.id + '\nSumme: ' + data.total.toFixed(2) + '€')
     setCart([])
     // Nach dem Abschicken Tisch automatisch leeren
@@ -567,6 +568,7 @@ function Service() {
   const [table, setTable] = useState('')
   const [items, setItems] = useState([])
   const [selected, setSelected] = useState(new Set())
+  const [paying, setPaying] = useState(false)
 
   useEffect(() => {
     fetch('api/tables').then(r=>r.json()).then(setTables)
@@ -588,12 +590,23 @@ function Service() {
 
   async function paySelected() {
     const ids = Array.from(selected)
-    if (!table || ids.length === 0) return
-    const res = await fetch(`/api/tables/${encodeURIComponent(table)}/pay-items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: ids }) })
-    if (!res.ok) { alert('Bezahlen fehlgeschlagen'); return }
-    // reload items
-    const rows = await (await fetch(`/api/tables/${encodeURIComponent(table)}/items`)).json()
-    setItems(rows); setSelected(new Set())
+    // Doppeltippen würde bei Teilmengen eine zweite Einheit bezahlen
+    if (!table || ids.length === 0 || paying) return
+    setPaying(true)
+    try {
+      const res = await fetch(`/api/tables/${encodeURIComponent(table)}/pay-items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: ids }) })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        alert(data.error || 'Bezahlen fehlgeschlagen')
+      }
+      // reload items
+      const rows = await (await fetch(`/api/tables/${encodeURIComponent(table)}/items`)).json()
+      setItems(rows); setSelected(new Set())
+    } catch {
+      alert('Bezahlen fehlgeschlagen')
+    } finally {
+      setPaying(false)
+    }
   }
 
   if (!table) {
@@ -635,7 +648,7 @@ function Service() {
         </ul>
         <div className="pay-actions">
           <strong>Summe: {total.toFixed(2)}€</strong>
-          <button className="btn btn-primary" onClick={paySelected} disabled={selected.size===0}>Bezahlen</button>
+          <button className="btn btn-primary" onClick={paySelected} disabled={selected.size===0 || paying}>Bezahlen</button>
         </div>
       </div>
     </div>
@@ -1101,8 +1114,8 @@ function PasswordChangeDialog({ onClose }) {
     setError('')
     setSuccess('')
 
-    if (newPassword.length < 4) {
-      setError('Neues Passwort muss mindestens 4 Zeichen lang sein')
+    if (newPassword.length < 12) {
+      setError('Neues Passwort muss mindestens 12 Zeichen lang sein')
       return
     }
 
@@ -1147,11 +1160,11 @@ function PasswordChangeDialog({ onClose }) {
             </div>
             <div>
               <label htmlFor="newPassword">Neues Passwort</label>
-              <input id="newPassword" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} disabled={loading} required minLength={4} />
+              <input id="newPassword" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} disabled={loading} required minLength={12} />
             </div>
             <div>
               <label htmlFor="confirmPassword">Neues Passwort bestätigen</label>
-              <input id="confirmPassword" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={loading} required minLength={4} />
+              <input id="confirmPassword" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={loading} required minLength={12} />
             </div>
           </div>
           {error && <div style={{marginTop:10, color:'#ff6b6b'}}>{error}</div>}

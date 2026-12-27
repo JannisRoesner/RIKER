@@ -59,16 +59,21 @@ docker compose up -d --build
 
 Anwendung öffnen: http://localhost:3000
 
-Optional Admin-Passwort setzen (empfohlen):
+Admin-Passwort setzen (empfohlen, mindestens 12 Zeichen):
 ```powershell
 $env:ADMIN_PASSWORD="dein-sicheres-passwort"
 docker compose up -d --build
 ```
+Dauerhaft geht das über eine Datei `.env` neben `docker-compose.yml` mit der Zeile `ADMIN_PASSWORD=dein-sicheres-passwort`.
+
+- Ohne `ADMIN_PASSWORD` erzeugt RIKER beim ersten Start ein Passwort und schreibt es einmal ins Log: `docker logs riker`. „admin“ wird nicht mehr akzeptiert.
+- Ein im Admin-Bereich geändertes Passwort bleibt auch nach Neustarts gültig.
+- Passwort vergessen: `ADMIN_PASSWORD` auf einen neuen Wert setzen und den Container neu erstellen (`docker compose up -d`).
 
 Optionale Initialdaten (Beispielmenü/Tische):
 ```powershell
 # im laufenden Container
-docker exec -it riker node scripts/init_db.js
+docker exec -it -u node riker node scripts/init_db.js
 ```
 
 **Backup & Restore (Named Volumes):**
@@ -81,6 +86,24 @@ docker run --rm -v riker-prints:/prints -v ${PWD}:/backup alpine tar czf /backup
 docker run --rm -v riker-data:/data -v ${PWD}:/backup alpine tar xzf /backup/riker-data-backup.tar.gz -C /data
 docker run --rm -v riker-prints:/prints -v ${PWD}:/backup alpine tar xzf /backup/riker-prints-backup.tar.gz -C /prints
 ```
+
+### Sicherheit im Betrieb
+
+Nur der Admin-Bereich verlangt von sich aus eine Anmeldung. Bestellen, Bezahlen, Küche, Abrechnungszettel und die SPOCK2-Schnittstelle sind für jeden offen, der RIKER erreicht. Deshalb eine der beiden Varianten nutzen:
+
+- **Eigenes Netz:** RIKER ist nur in einem passwortgeschützten Netz erreichbar, in dem nur Bediengeräte und SPOCK2 sind. Auch der Reverse Proxy darf dann keine Anfragen aus dem Internet annehmen.
+- **Zugangspasswort:** `ACCESS_PASSWORD` setzen. Browser fragen es einmal ab (Benutzername beliebig). In SPOCK2 genügt es, die RIKER-URL in den Einstellungen zu ändern: `https://kasse:<passwort>@riker.example.de`. Nur Buchstaben, Ziffern, `-` und `_` verwenden, damit die URL gültig bleibt. Die Gäste-Bestellung funktioniert dann nur mit diesem Passwort.
+
+| Variable | Standard | Zweck |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | leer | Admin-Passwort (siehe oben) |
+| `ACCESS_PASSWORD` | leer | Zugangspasswort für die gesamte Kasse und SPOCK2 (siehe oben). Nur zusammen mit HTTPS sinnvoll |
+| `RIKER_BIND` | `0.0.0.0` | Adresse, auf der Docker Port 3000 öffnet. `127.0.0.1`, wenn ein Proxy auf demselben Rechner läuft (nur Compose) |
+| `TRUST_PROXY` | leer | Hinter einem HTTPS-Proxy: Anzahl der Proxys, meist `1`. Nur dann setzen, wenn RIKER ausschließlich über den Proxy erreichbar ist |
+| `SESSION_SECRET` | automatisch | Wird sonst einmalig erzeugt und in der Datenbank gespeichert |
+| `CORS_ORIGIN` | leer | Fremde Web-Oberflächen erlauben, durch Komma getrennt. SPOCK2 braucht das nicht |
+
+Per HTTP gehen Passwort und Bestellungen unverschlüsselt durchs Netz. Für HTTPS einen Reverse Proxy wie Caddy davorsetzen und `TRUST_PROXY=1` setzen, dann wird das Sitzungs-Cookie nur noch verschlüsselt übertragen. RIKER leitet HTTP nie selbst auf HTTPS um.
 
 ### Lokale Entwicklung (ohne Docker)
 
@@ -129,6 +152,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 #### Menü & Bestellungen
 - GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel)
 - POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`
+  - `qty` ganzzahlig von 1 bis 999, höchstens 100 Positionen, Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
   - Gast-Bestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Gäste-Bestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
@@ -160,7 +184,8 @@ Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim A
 - POST `/api/auth/login` — `{ password }` setzt Admin-Session
 - POST `/api/auth/logout` — Admin-Session beenden
 - GET `/api/auth/status` — `{ authenticated: boolean }`
-- POST `/api/auth/change-password` — `{ currentPassword, newPassword }` Passwort ändern
+- POST `/api/auth/change-password` — `{ currentPassword, newPassword }` Passwort ändern (mindestens 12 Zeichen, meldet andere Geräte ab)
+- Nach 10 Fehlversuchen in 5 Minuten antwortet der Login für diese Adresse mit 429
 
 #### Admin Stammdaten
 - GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten
@@ -194,6 +219,7 @@ Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim A
 ## 📝 Changelog (Kurz)
 - 2025‑11: Docker Compose hinzugefügt; Tischwechsel‑Hinweis bereinigt (statt statisch → kontextuelle Bestätigung)
 - 2026‑02: Kellnernamen auf Bons; Notizoptionen für Artikel; Kategorien-Gruppierung in Menü/Küche; Excel-Import/Export für Produkte; Tisch-Bereichsanlage (z. B. „1-30")
+- 2026‑12: Absicherung für den Produktivbetrieb (Admin-Passwort als Hash, Login-Bremse, geprüfte Bestellungen, Container ohne root); Berichte rechnen mit dem Preis zum Bestellzeitpunkt
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 
 
