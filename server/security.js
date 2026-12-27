@@ -5,8 +5,9 @@ const session = require('express-session');
 const scrypt = promisify(crypto.scrypt);
 const HASH_PREFIX = 'scrypt$';
 const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
+// Bediener und SPOCK2 geben die PIN nur einmal pro Gerät ein
+const PIN_SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 90;
 const MIN_PASSWORD_LENGTH = 12;
-const MIN_STAFF_PASSWORD_LENGTH = 8;
 
 async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
@@ -166,6 +167,11 @@ function createAttemptLimiter({ max = 10, windowMs = 5 * 60 * 1000 } = {}) {
       entry.count++;
       return entry.count <= max ? 0 : Math.ceil((entry.resetAt - now) / 1000);
     },
+    // Nimmt einen gezählten Versuch zurück
+    refund(key) {
+      const entry = attempts.get(key);
+      if (entry) entry.count--;
+    },
     reset(key) { attempts.delete(key); }
   };
 }
@@ -188,22 +194,14 @@ function securityHeaders(req, res, next) {
   next();
 }
 
-// Token für SPOCK2 (Authorization: Bearer …). Es hat 256 Bit Zufall, deshalb
-// reicht ein einfacher Hash ohne Salt.
-function hashToken(token) {
-  return crypto.createHash('sha256').update(token).digest('hex');
-}
-
-function createDeviceToken() {
-  return `riker_${crypto.randomBytes(32).toString('base64url')}`;
-}
-
-async function verifyDeviceToken(db, authorization) {
-  const match = /^Bearer\s+(\S+)$/i.exec(authorization || '');
-  if (!match) return false;
-  const stored = await getSetting(db, 'device_token');
-  if (!stored) return false;
-  return crypto.timingSafeEqual(Buffer.from(hashToken(match[1])), Buffer.from(stored));
+// PIN für Bediener und SPOCK2: 6 bis 12 Ziffern, nichts sofort Erratbares
+function pinProblem(pin) {
+  if (typeof pin !== 'string' || !/^\d{6,12}$/.test(pin)) return 'Die PIN muss aus 6 bis 12 Ziffern bestehen';
+  const steps = new Set();
+  for (let i = 1; i < pin.length; i++) steps.add(pin.charCodeAt(i) - pin.charCodeAt(i - 1));
+  const [step] = steps;
+  if (steps.size === 1 && Math.abs(step) <= 1) return 'Diese PIN ist zu leicht zu erraten';
+  return null;
 }
 
 // Schreibzugriffe, die eine fremde Website im Browser auslöst. Andere Clients
@@ -224,20 +222,18 @@ function parseTrustProxy(value) {
 
 module.exports = {
   MIN_PASSWORD_LENGTH,
-  MIN_STAFF_PASSWORD_LENGTH,
+  PIN_SESSION_MAX_AGE_MS,
   SESSION_MAX_AGE_MS,
   SqliteSessionStore,
   blockCrossSiteWrites,
   createAttemptLimiter,
-  createDeviceToken,
   getSetting,
   hashPassword,
-  hashToken,
   initAdminPassword,
   parseTrustProxy,
+  pinProblem,
   resolveSessionSecret,
   securityHeaders,
   setSetting,
-  verifyDeviceToken,
   verifyPassword
 };

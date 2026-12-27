@@ -94,10 +94,13 @@ Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter und (falls aktivie
 | Zugang | Darf | Einrichten |
 | --- | --- | --- |
 | Admin-Passwort | alles | `ADMIN_PASSWORD` oder Admin-Bereich |
-| Kassen-Passwort | Bestellen, Bezahlen, Küche | Admin → Zugänge |
-| API-Token für SPOCK2 | Bestellungen und Abrechnungszettel lesen, Druck und Erledigt melden | Admin → Zugänge, dann in SPOCK2 (ab 0.1.17) unter Einstellungen → APIs eintragen |
+| PIN (6 bis 12 Ziffern) | Bestellen, Bezahlen, Küche, SPOCK2 | Admin → PIN für Bediener und SPOCK2 |
 
-Solange kein Kassen-Passwort gesetzt ist, funktioniert nur das Admin-Passwort. Ohne Token bekommt SPOCK2 keine Bestellungen.
+- Bediener geben die PIN einmal pro Gerät ein, die Anmeldung gilt 90 Tage.
+- In SPOCK2 (ab 0.1.17) steht die PIN unter Einstellungen → APIs. Die Anmeldung läuft dann automatisch.
+- Solange keine PIN gesetzt ist, funktioniert nur das Admin-Passwort und SPOCK2 bekommt keine Bestellungen.
+- Nach einer PIN-Änderung brauchen alle Geräte und SPOCK2 die neue PIN.
+- Gegen Durchprobieren: höchstens 10 Versuche in 5 Minuten pro Adresse und 200 falsche PINs pro Stunde insgesamt. Danach geht bis zum Ablauf nur noch das Admin-Passwort. Bereits angemeldete Geräte arbeiten weiter.
 
 | Variable | Standard | Zweck |
 | --- | --- | --- |
@@ -185,17 +188,15 @@ Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim A
 - POST `/api/tables/:number/pay-items` — `{ itemIds:["<order_item_id>-<index>", ...] }`
 
 #### Authentifizierung
-Sitzungs-Cookie nach dem Login oder für SPOCK2 `Authorization: Bearer <token>`. Fehlt beides, antworten geschützte Endpunkte mit 401.
-- POST `/api/auth/login` — `{ password }` mit Kassen- oder Admin-Passwort, Antwort `{ success, admin }`. Mit `role: "admin"` gilt nur das Admin-Passwort
+Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten geschützte Endpunkte mit 401.
+- POST `/api/auth/login` — `{ pin }` für Bediener und SPOCK2 oder `{ password }` für Admins
 - POST `/api/auth/logout` — Sitzung beenden
-- GET `/api/auth/status` — `{ authenticated, staff }` (`authenticated` = Admin)
+- GET `/api/auth/status` — `{ authenticated, staff, pinSet }` (`authenticated` = Admin)
 - POST `/api/auth/change-password` — `{ currentPassword, newPassword }` Passwort ändern (mindestens 12 Zeichen, meldet andere Geräte ab)
 - Nach 10 Fehlversuchen in 5 Minuten antwortet der Login für diese Adresse mit 429
 
-#### Admin Zugänge
-- GET `/api/admin/access` — `{ staffPasswordSet, deviceTokenSet }`
-- POST `/api/admin/staff-password` — `{ password }` setzt das Kassen-Passwort (mindestens 8 Zeichen)
-- POST `/api/admin/device-token` — erzeugt ein neues SPOCK2-Token und macht das alte ungültig
+#### Admin PIN
+- POST `/api/admin/pin` — `{ pin }` setzt die PIN und meldet alle anderen Geräte ab
 
 #### Admin Stammdaten
 - GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten

@@ -264,6 +264,9 @@ async function start() {
   await security.initAdminPassword(db, process.env.ADMIN_PASSWORD);
   const sessionStore = new security.SqliteSessionStore(db);
   const loginLimiter = security.createAttemptLimiter();
+  // Zusätzliche Grenze über alle Adressen: Eine PIN ist kurz, und verteilte
+  // Angriffe umgehen die Bremse pro Adresse. Das Admin-Passwort geht weiter.
+  const pinLimiter = security.createAttemptLimiter({ max: 200, windowMs: 60 * 60 * 1000 });
   const guestOrderLimiter = security.createAttemptLimiter({ max: 30 });
 
   const app = express();
@@ -305,7 +308,7 @@ async function start() {
     return security.verifyPassword(password, await security.getSetting(db, 'admin_password'));
   }
 
-  // Personal: angemeldet mit dem Kassen- oder dem Admin-Passwort
+  // Bediener und SPOCK2 (PIN) oder Admin (Passwort)
   function isStaff(req) {
     return !!(req.session && (req.session.staff || req.session.authenticated));
   }
@@ -315,41 +318,38 @@ async function start() {
     res.status(401).json({ error: 'Nicht angemeldet' });
   }
 
-  // Routen, die auch SPOCK2 mit seinem Token nutzt
-  async function requireStaffOrDevice(req, res, next) {
-    if (isStaff(req) || await security.verifyDeviceToken(db, req.headers.authorization)) return next();
-    res.status(401).json({ error: 'Anmeldung oder gültiges API-Token erforderlich' });
-  }
-
-  function rejectTooManyAttempts(req, res) {
-    const retryAfter = loginLimiter.take(req.ip);
+  function rejectTooManyAttempts(req, res, limiter = loginLimiter, key = req.ip) {
+    const retryAfter = limiter.take(key);
     if (!retryAfter) return false;
     res.setHeader('Retry-After', String(retryAfter));
     res.status(429).json({ error: `Zu viele Versuche. Bitte in ${Math.ceil(retryAfter / 60)} Min. erneut versuchen.` });
     return true;
   }
 
+  // { pin }: Bediener und SPOCK2. { password }: Admin, darf alles.
   app.post('/api/auth/login', async (req, res) => {
-    // role "admin": Anmeldung im Admin-Bereich, das Kassen-Passwort reicht nicht
-    const { password, role } = req.body || {};
-    if (!password || typeof password !== 'string') {
-      return res.status(400).json({ error: 'Passwort erforderlich' });
+    const { password, pin } = req.body || {};
+    const withPin = pin !== undefined;
+    const secret = withPin ? pin : password;
+    if (!secret || typeof secret !== 'string') {
+      return res.status(400).json({ error: withPin ? 'PIN erforderlich' : 'Passwort erforderlich' });
     }
     if (rejectTooManyAttempts(req, res)) return;
-    const admin = await checkAdminPassword(password);
-    const staff = admin || (role !== 'admin'
-      && await security.verifyPassword(password, await security.getSetting(db, 'staff_password')));
-    if (!staff) {
-      return res.status(401).json({ error: 'Falsches Passwort' });
+    if (withPin && rejectTooManyAttempts(req, res, pinLimiter, 'pin')) return;
+    const stored = await security.getSetting(db, withPin ? 'staff_pin' : 'admin_password');
+    if (!await security.verifyPassword(secret, stored)) {
+      return res.status(401).json({ error: withPin ? 'Falsche PIN' : 'Falsches Passwort' });
     }
     loginLimiter.reset(req.ip);
+    if (withPin) pinLimiter.refund('pin');
     req.session.regenerate((regenerateErr) => {
       if (regenerateErr) return res.status(500).json({ error: 'Session-Fehler' });
       req.session.staff = true;
-      req.session.authenticated = admin;
+      req.session.authenticated = !withPin;
+      if (withPin) req.session.cookie.maxAge = security.PIN_SESSION_MAX_AGE_MS;
       req.session.save((err) => {
         if (err) return res.status(500).json({ error: 'Session-Fehler' });
-        res.json({ success: true, admin });
+        res.json({ success: true });
       });
     });
   });
@@ -361,8 +361,12 @@ async function start() {
     });
   });
 
-  app.get('/api/auth/status', (req, res) => {
-    res.json({ authenticated: !!req.session.authenticated, staff: isStaff(req) });
+  app.get('/api/auth/status', async (req, res) => {
+    res.json({
+      authenticated: !!req.session.authenticated,
+      staff: isStaff(req),
+      pinSet: !!await security.getSetting(db, 'staff_pin')
+    });
   });
 
   app.post('/api/auth/change-password', async (req, res) => {
@@ -560,7 +564,7 @@ async function start() {
   //                                        bestätigt hat. Damit holt ein Client
   //                                        nach einem Ausfall auch Bestellungen
   //                                        nach, die inzwischen bezahlt/erledigt sind.
-  app.get('/api/orders', requireStaffOrDevice, async (req, res) => {
+  app.get('/api/orders', requireStaff, async (req, res) => {
     const { status } = req.query;
     const parsed = parseStation(req.query.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -623,33 +627,15 @@ async function start() {
 
   app.use('/api/admin', requireAdminAuth);
 
-  // Zugänge: Kassen-Passwort fürs Personal, API-Token für SPOCK2
-  app.get('/api/admin/access', async (req, res) => {
-    res.json({
-      staffPasswordSet: !!await security.getSetting(db, 'staff_password'),
-      deviceTokenSet: !!await security.getSetting(db, 'device_token')
-    });
-  });
-
-  app.post('/api/admin/staff-password', async (req, res) => {
-    const { password } = req.body || {};
-    const min = security.MIN_STAFF_PASSWORD_LENGTH;
-    if (typeof password !== 'string' || password.length < min) {
-      return res.status(400).json({ error: `Das Kassen-Passwort braucht mindestens ${min} Zeichen` });
-    }
-    if (await checkAdminPassword(password)) {
-      return res.status(400).json({ error: 'Das Kassen-Passwort muss sich vom Admin-Passwort unterscheiden' });
-    }
-    await security.setSetting(db, 'staff_password', await security.hashPassword(password));
+  // PIN setzen oder ändern. Danach müssen alle anderen Geräte und SPOCK2 die
+  // neue PIN eingeben.
+  app.post('/api/admin/pin', async (req, res) => {
+    const { pin } = req.body || {};
+    const problem = security.pinProblem(pin);
+    if (problem) return res.status(400).json({ error: problem });
+    await security.setSetting(db, 'staff_pin', await security.hashPassword(pin));
     await sessionStore.destroyOthers(req.sessionID);
     res.json({ success: true });
-  });
-
-  // Ersetzt ein vorhandenes Token. Der Klartext steht nur in dieser Antwort.
-  app.post('/api/admin/device-token', async (req, res) => {
-    const token = security.createDeviceToken();
-    await security.setSetting(db, 'device_token', security.hashToken(token));
-    res.json({ token });
   });
 
   // Admin endpoints: categories, items, tables
@@ -772,7 +758,7 @@ async function start() {
 
   // Fähigkeiten + Epoche für SPOCK2. Die Epoche ändert sich beim Admin-Reset,
   // damit Stationen erkennen, dass Order-IDs wieder bei 1 beginnen.
-  app.get('/api/station-info', requireStaffOrDevice, async (req, res) => {
+  app.get('/api/station-info', requireStaff, async (req, res) => {
     try {
       const epoch = await db.get('SELECT value FROM app_settings WHERE key = ?', 'orders_epoch');
       const max = await db.get('SELECT MAX(id) AS maxId FROM orders');
@@ -787,7 +773,7 @@ async function start() {
   // { station, skipped: true }: Bestellung hat nichts für diese Station. Sie
   // verlässt den Feed und gilt für die Station sofort als erledigt, damit sie
   // das Schließen der Bestellung nicht blockiert.
-  app.post('/api/orders/:id/printed', requireStaffOrDevice, async (req, res) => {
+  app.post('/api/orders/:id/printed', requireStaff, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid id' });
     const parsed = parseStation(req.body && req.body.station);
@@ -823,7 +809,7 @@ async function start() {
   // "complete", wenn jede beteiligte Station fertig ist (siehe maybeCompleteOrder).
   // Mit { station, auto: true } ("Auto-Erledigt nach Druck"): Für diese
   // Bestellung zählt bei allen Stationen schon der Druck als erledigt.
-  app.post('/api/orders/:id/complete', requireStaffOrDevice, async (req, res) => {
+  app.post('/api/orders/:id/complete', requireStaff, async (req, res) => {
     const id = req.params.id;
     const parsed = parseStation(req.body && req.body.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -861,7 +847,7 @@ async function start() {
   }
 
   // Poll for Spock2 — same pattern as GET /api/orders?status=open
-  app.get('/api/settlements', requireStaffOrDevice, async (req, res) => {
+  app.get('/api/settlements', requireStaff, async (req, res) => {
     try {
       const { status } = req.query;
       const rows = status
@@ -879,7 +865,7 @@ async function start() {
     }
   });
 
-  app.post('/api/settlements/:id/complete', requireStaffOrDevice, async (req, res) => {
+  app.post('/api/settlements/:id/complete', requireStaff, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'invalid id' });

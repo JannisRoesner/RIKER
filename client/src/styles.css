@@ -355,6 +355,14 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
   background: #45a049;
 }
 
+.login-dialog button.login-switch,
+.login-dialog button.login-switch:hover {
+  margin-top: 0.75rem;
+  background: none;
+  color: #555;
+  text-decoration: underline;
+}
+
 .login-dialog button:disabled {
   background: #ccc;
   cursor: not-allowed;

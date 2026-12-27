@@ -68,8 +68,11 @@ async function staffFetch(url, options) {
   return res
 }
 
-function LoginDialog({ onSuccess, role, title = 'Anmeldung erforderlich', text = 'Bitte geben Sie das Passwort ein, um fortzufahren.' }) {
-  const [password, setPassword] = useState('')
+// Bediener melden sich einmal pro Gerät mit der PIN an, der Admin-Bereich
+// verlangt immer das Admin-Passwort.
+function LoginDialog({ onSuccess, adminOnly = false, pinSet = true }) {
+  const [withPin, setWithPin] = useState(!adminOnly && pinSet)
+  const [secret, setSecret] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -82,49 +85,63 @@ function LoginDialog({ onSuccess, role, title = 'Anmeldung erforderlich', text =
       const res = await fetch('api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password, role })
+        body: JSON.stringify(withPin ? { pin: secret } : { password: secret })
       })
       const data = await res.json()
       if (!res.ok) {
         setError(data.error || 'Login fehlgeschlagen')
-        setPassword('')
+        setSecret('')
       } else {
-        onSuccess?.(data)
+        onSuccess?.({ staff: true, authenticated: !withPin })
       }
     } catch {
       setError('Login fehlgeschlagen')
-      setPassword('')
+      setSecret('')
     } finally {
       setLoading(false)
     }
   }
 
+  function toggleMode() {
+    setWithPin(p => !p)
+    setSecret('')
+    setError('')
+  }
+
   return (
     <div className="login-dialog-overlay">
       <div className="login-dialog">
-        <h2>{title}</h2>
-        <p>{text}</p>
+        <h2>Anmeldung erforderlich</h2>
+        <p>{withPin ? 'Bitte die PIN eingeben. Das ist auf diesem Gerät nur einmal nötig.' : 'Bitte das Admin-Passwort eingeben.'}</p>
 
         <form onSubmit={handleSubmit}>
           <div className="login-form-group">
-            <label htmlFor="password">Passwort:</label>
+            <label htmlFor="password">{withPin ? 'PIN:' : 'Admin-Passwort:'}</label>
             <input
+              key={withPin ? 'pin' : 'password'}
               id="password"
               type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              inputMode={withPin ? 'numeric' : undefined}
+              autoComplete={withPin ? 'off' : 'current-password'}
+              value={secret}
+              onChange={(e) => setSecret(withPin ? e.target.value.replace(/\D/g, '') : e.target.value)}
               autoFocus
               disabled={loading}
-              placeholder="Passwort eingeben"
+              placeholder={withPin ? 'PIN eingeben' : 'Passwort eingeben'}
             />
           </div>
 
           {error && <div className="login-error">{error}</div>}
 
-          <button type="submit" disabled={loading || !password}>
+          <button type="submit" disabled={loading || !secret}>
             {loading ? 'Anmelden...' : 'Anmelden'}
           </button>
         </form>
+        {!adminOnly && pinSet && (
+          <button type="button" className="login-switch" onClick={toggleMode}>
+            {withPin ? 'Mit Admin-Passwort anmelden' : 'Mit PIN anmelden'}
+          </button>
+        )}
       </div>
     </div>
   )
@@ -268,6 +285,7 @@ function StaffApp() {
   const [navOpen, setNavOpen] = useState(false)
   const [adminAuthenticated, setAdminAuthenticated] = useState(false)
   const [staffAuthenticated, setStaffAuthenticated] = useState(null) // null = wird geprüft
+  const [pinSet, setPinSet] = useState(true)
 
   useEffect(() => {
     // Load waiter from localStorage
@@ -293,6 +311,7 @@ function StaffApp() {
   function applyLogin(status) {
     setAdminAuthenticated(!!status.authenticated)
     setStaffAuthenticated(!!status.staff)
+    if (status.pinSet !== undefined) setPinSet(status.pinSet)
   }
 
   function handleWaiterSet(name) {
@@ -390,11 +409,7 @@ function StaffApp() {
   if (staffAuthenticated === null) return null
   if (!staffAuthenticated) {
     return (
-      <LoginDialog
-        title="RIKER"
-        text="Bitte mit dem Kassen- oder dem Admin-Passwort anmelden."
-        onSuccess={data => applyLogin({ staff: true, authenticated: data.admin })}
-      />
+      <LoginDialog pinSet={pinSet} onSuccess={applyLogin} />
     )
   }
 
@@ -458,7 +473,7 @@ function StaffApp() {
         {view === 'service' && <Service />}
         {view === 'admin' && (adminAuthenticated
           ? <Admin onRefreshMenu={() => fetch('api/menu').then(r=>r.json()).then(setMenu)} />
-          : <LoginDialog role="admin" text="Bitte das Admin-Passwort eingeben." onSuccess={() => setAdminAuthenticated(true)} />)}
+          : <LoginDialog adminOnly onSuccess={applyLogin} />)}
       </main>
 
       {showWaiterModal && (
@@ -997,7 +1012,7 @@ function Admin({ onRefreshMenu }) {
         </div>
       </div>
 
-      <AccessPanel />
+      <PinPanel />
 
       <div className="panel span-2 guest-panel">
         <h3>Gäste-Bestellung <span className="badge experimental">experimentell</span></h3>
@@ -1216,25 +1231,26 @@ function PasswordChangeDialog({ onClose }) {
   )
 }
 
-function AccessPanel() {
-  const [access, setAccess] = useState(null)
-  const [password, setPassword] = useState('')
-  const [token, setToken] = useState('')
+function PinPanel() {
+  const [pinSet, setPinSet] = useState(null)
+  const [pin, setPin] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
-  function load() { staffFetch('api/admin/access').then(r => r.json()).then(setAccess).catch(() => {}) }
-  useEffect(load, [])
+  useEffect(() => {
+    fetch('api/auth/status').then(r => r.json()).then(d => setPinSet(!!d.pinSet)).catch(() => {})
+  }, [])
 
-  async function savePassword(e) {
+  async function savePin(e) {
     e.preventDefault()
+    if (pinSet && !confirm('PIN ändern? Alle anderen Geräte und SPOCK2 brauchen danach die neue PIN. Bis dahin druckt SPOCK2 nicht.')) return
     setBusy(true)
     setMessage('')
     try {
-      const res = await staffFetch('api/admin/staff-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) })
+      const res = await staffFetch('api/admin/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) })
       const data = await res.json()
-      setMessage(res.ok ? 'Kassen-Passwort gespeichert. Alle anderen Geräte müssen sich neu anmelden.' : data.error)
-      if (res.ok) { setPassword(''); load() }
+      setMessage(res.ok ? 'PIN gespeichert.' : data.error)
+      if (res.ok) { setPin(''); setPinSet(true) }
     } catch {
       setMessage('Speichern fehlgeschlagen')
     } finally {
@@ -1242,34 +1258,18 @@ function AccessPanel() {
     }
   }
 
-  async function createToken() {
-    if (access?.deviceTokenSet && !confirm('Neues Token erzeugen? Das bisherige gilt dann nicht mehr und SPOCK2 druckt erst wieder, wenn dort das neue eingetragen ist.')) return
-    setBusy(true)
-    try {
-      const res = await staffFetch('api/admin/device-token', { method: 'POST' })
-      const data = await res.json()
-      if (res.ok) { setToken(data.token); load() }
-    } catch {
-      setMessage('Token konnte nicht erzeugt werden')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
     <div className="panel span-2">
-      <h3>Zugänge</h3>
-      <form className="form-row" onSubmit={savePassword}>
-        <label htmlFor="staff-password">Kassen-Passwort für das Personal {access && <span className="muted">({access.staffPasswordSet ? 'gesetzt' : 'noch nicht gesetzt'})</span>}</label>
-        <input id="staff-password" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={e => setPassword(e.target.value)} placeholder="Neues Kassen-Passwort, mindestens 8 Zeichen" />
-        <button type="submit" className="btn btn-primary" disabled={busy || password.length < 8}>Speichern</button>
+      <h3>PIN für Bediener und SPOCK2</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        {pinSet === false && <strong>Noch keine PIN gesetzt: Bediener und SPOCK2 haben keinen Zugang. </strong>}
+        Bediener geben sie einmal pro Gerät ein, in SPOCK2 steht sie unter „Einstellungen → APIs“.
+      </p>
+      <form className="form-row" onSubmit={savePin}>
+        <input id="staff-pin" type="text" inputMode="numeric" autoComplete="off" aria-label="Neue PIN" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Neue PIN, 6 bis 12 Ziffern" />
+        <button type="submit" className="btn btn-primary" disabled={busy || pin.length < 6}>{pinSet ? 'PIN ändern' : 'PIN setzen'}</button>
       </form>
       {message && <p className="muted">{message}</p>}
-      <p className="muted">API-Token für SPOCK2 {access && `(${access.deviceTokenSet ? 'erzeugt' : 'noch nicht erzeugt'})`}. In SPOCK2 unter „Einstellungen → APIs“ eintragen, für alle Stationen dasselbe.</p>
-      <button className="btn btn-secondary" onClick={createToken} disabled={busy}>{access?.deviceTokenSet ? 'Neues Token erzeugen' : 'Token erzeugen'}</button>
-      {token && (
-        <p>Wird nur jetzt angezeigt:<br /><code id="device-token" style={{ userSelect: 'all', wordBreak: 'break-all' }}>{token}</code></p>
-      )}
     </div>
   )
 }

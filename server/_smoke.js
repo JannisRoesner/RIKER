@@ -2,12 +2,14 @@
 //   $env:PORT=3999; $env:ADMIN_PASSWORD="smoke-test-passwort"; node index.js   (in one terminal)
 //   $env:ADMIN_PASSWORD="smoke-test-passwort"; node _smoke.js 3999              (in another)
 // Exits non-zero if any check fails. Cleans up the test order it creates.
+// Sets the PIN to a test value, so never run it against a live register.
 const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
 const path = require('path');
 
 const PORT = process.argv[2] || process.env.SMOKE_PORT || '3999';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'smoke-test-passwort';
+const SMOKE_PIN = '804917';
 const base = `http://localhost:${PORT}`;
 const DB_FILE = path.join(__dirname, '..', 'data', 'db.sqlite');
 
@@ -49,13 +51,25 @@ async function main() {
     ['GET', '/api/orders'], ['GET', '/api/tables'], ['GET', '/api/tables/1/items'], ['GET', '/api/settlements'],
     ['GET', '/api/station-info'], ['POST', '/api/orders'], ['POST', '/api/orders/1/pay'], ['POST', '/api/orders/1/pay-items'],
     ['POST', '/api/orders/1/printed'], ['POST', '/api/orders/1/complete'], ['POST', '/api/settlements/1/complete'],
-    ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/device-token']
+    ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/pin']
   ]) {
     r = await anon(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
     check(`${method} ${url} rejects anonymous (401)`, r.status === 401, `status=${r.status}`);
   }
-  r = await anon(base + '/api/orders', { headers: { Authorization: 'Bearer falsch' } });
-  check('wrong device token rejected (401)', r.status === 401);
+  const json = { 'Content-Type': 'application/json' };
+  const pinLogin = (pin) => anon(base + '/api/auth/login', { method: 'POST', headers: json, body: JSON.stringify({ pin }) });
+  for (const pin of ['1234', '123456', '000000', 'abcdef']) {
+    r = await fetch(base + '/api/admin/pin', { method: 'POST', headers: json, body: JSON.stringify({ pin }) });
+    check(`weak PIN ${pin} rejected (400)`, r.status === 400, `status=${r.status}`);
+  }
+  r = await fetch(base + '/api/admin/pin', { method: 'POST', headers: json, body: JSON.stringify({ pin: SMOKE_PIN }) });
+  check('POST /api/admin/pin', r.status === 200, `status=${r.status}`);
+  check('wrong PIN rejected (401)', (await pinLogin('999111')).status === 401);
+  r = await pinLogin(SMOKE_PIN);
+  const pinCookie = { Cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+  check('PIN login', r.status === 200);
+  check('PIN grants orders', (await anon(base + '/api/orders?status=open', { headers: pinCookie })).status === 200);
+  check('PIN does not grant admin (401)', (await anon(base + '/api/admin/items', { headers: pinCookie })).status === 401);
 
   // --- Reports ---
   r = await fetch(base + '/api/admin/reports/timeseries', { headers: { Cookie: cookie } });
