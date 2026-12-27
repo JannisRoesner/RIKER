@@ -1,4 +1,4 @@
-FROM node:24.24.0-slim AS build
+FROM node:26.15.1-slim AS build
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
@@ -19,7 +19,7 @@ WORKDIR /app/client
 RUN npm ci
 RUN npm run build
 
-FROM node:24.24.0-slim
+FROM node:26.15.1-slim
 WORKDIR /app
 
 # Copy server
