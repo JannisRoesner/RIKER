@@ -1266,8 +1266,8 @@ function PinPanel() {
         Bediener geben sie einmal pro Gerät ein, in SPOCK2 steht sie unter „Einstellungen → APIs“.
       </p>
       <form className="form-row" onSubmit={savePin}>
-        <input id="staff-pin" type="text" inputMode="numeric" autoComplete="off" aria-label="Neue PIN" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Neue PIN, 6 bis 12 Ziffern" />
-        <button type="submit" className="btn btn-primary" disabled={busy || pin.length < 6}>{pinSet ? 'PIN ändern' : 'PIN setzen'}</button>
+        <input id="staff-pin" type="text" inputMode="numeric" autoComplete="off" aria-label="Neue PIN" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Neue PIN, 8 bis 12 Ziffern" />
+        <button type="submit" className="btn btn-primary" disabled={busy || pin.length < 8}>{pinSet ? 'PIN ändern' : 'PIN setzen'}</button>
       </form>
       {message && <p className="muted">{message}</p>}
     </div>

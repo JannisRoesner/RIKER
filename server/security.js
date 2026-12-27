@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const net = require('net');
 const { promisify } = require('util');
 const session = require('express-session');
 
@@ -176,6 +177,21 @@ function createAttemptLimiter({ max = 10, windowMs = 5 * 60 * 1000 } = {}) {
   };
 }
 
+// Schlüssel für die Bremsen. Ein IPv6-Anschluss hat ein ganzes /64-Netz und
+// könnte sonst für jeden Versuch eine neue Adresse nehmen.
+function clientKey(ip) {
+  const address = String(ip || '').split('%')[0];
+  const mapped = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(address)) return address;
+  const [head, tail] = address.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const zeros = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
+  const groups = [...left, ...Array(zeros).fill('0'), ...right];
+  return groups.slice(0, 4).map(g => parseInt(g, 16).toString(16)).join(':') + '::/64';
+}
+
 // Kein upgrade-insecure-requests und kein HSTS: RIKER läuft auch per HTTP im LAN
 function securityHeaders(req, res, next) {
   res.setHeader('Content-Security-Policy', [
@@ -194,9 +210,9 @@ function securityHeaders(req, res, next) {
   next();
 }
 
-// PIN für Bediener und SPOCK2: 6 bis 12 Ziffern, nichts sofort Erratbares
+// PIN für Bediener und SPOCK2: 8 bis 12 Ziffern, nichts sofort Erratbares
 function pinProblem(pin) {
-  if (typeof pin !== 'string' || !/^\d{6,12}$/.test(pin)) return 'Die PIN muss aus 6 bis 12 Ziffern bestehen';
+  if (typeof pin !== 'string' || !/^\d{8,12}$/.test(pin)) return 'Die PIN muss aus 8 bis 12 Ziffern bestehen';
   const steps = new Set();
   for (let i = 1; i < pin.length; i++) steps.add(pin.charCodeAt(i) - pin.charCodeAt(i - 1));
   const [step] = steps;
@@ -204,11 +220,12 @@ function pinProblem(pin) {
   return null;
 }
 
-// Schreibzugriffe, die eine fremde Website im Browser auslöst. Andere Clients
+// Schreibzugriffe, die eine andere Website im Browser auslöst, auch eine
+// Nachbar-Subdomain ("same-site": dort schützt das Cookie nicht). Andere Clients
 // wie SPOCK2 senden diesen Header nicht und sind nicht betroffen.
 function blockCrossSiteWrites(req, res, next) {
   const read = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-  if (!read && req.headers['sec-fetch-site'] === 'cross-site') {
+  if (!read && ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) {
     return res.status(403).json({ error: 'Anfrage von fremder Website abgelehnt' });
   }
   next();
@@ -226,6 +243,7 @@ module.exports = {
   SESSION_MAX_AGE_MS,
   SqliteSessionStore,
   blockCrossSiteWrites,
+  clientKey,
   createAttemptLimiter,
   getSetting,
   hashPassword,
