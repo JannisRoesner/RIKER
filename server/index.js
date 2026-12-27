@@ -263,7 +263,10 @@ async function start() {
 
   await security.initAdminPassword(db, process.env.ADMIN_PASSWORD);
   const sessionStore = new security.SqliteSessionStore(db);
-  const loginLimiter = security.createAttemptLimiter();
+  const pinIpLimiter = security.createAttemptLimiter();
+  // Getrennt von der PIN: Wer die PIN kennt, könnte sonst mit jeder Anmeldung
+  // die Bremse für das Admin-Passwort zurücksetzen.
+  const adminLimiter = security.createAttemptLimiter();
   // Zusätzliche Grenze über alle Adressen: Eine PIN ist kurz, und verteilte
   // Angriffe umgehen die Bremse pro Adresse. Das Admin-Passwort geht weiter.
   const pinLimiter = security.createAttemptLimiter({ max: 200, windowMs: 60 * 60 * 1000 });
@@ -318,7 +321,7 @@ async function start() {
     res.status(401).json({ error: 'Nicht angemeldet' });
   }
 
-  function rejectTooManyAttempts(req, res, limiter = loginLimiter, key = req.ip) {
+  function rejectTooManyAttempts(req, res, limiter, key = security.clientKey(req.ip)) {
     const retryAfter = limiter.take(key);
     if (!retryAfter) return false;
     res.setHeader('Retry-After', String(retryAfter));
@@ -334,13 +337,14 @@ async function start() {
     if (!secret || typeof secret !== 'string') {
       return res.status(400).json({ error: withPin ? 'PIN erforderlich' : 'Passwort erforderlich' });
     }
-    if (rejectTooManyAttempts(req, res)) return;
+    const limiter = withPin ? pinIpLimiter : adminLimiter;
+    if (rejectTooManyAttempts(req, res, limiter)) return;
     if (withPin && rejectTooManyAttempts(req, res, pinLimiter, 'pin')) return;
     const stored = await security.getSetting(db, withPin ? 'staff_pin' : 'admin_password');
     if (!await security.verifyPassword(secret, stored)) {
       return res.status(401).json({ error: withPin ? 'Falsche PIN' : 'Falsches Passwort' });
     }
-    loginLimiter.reset(req.ip);
+    limiter.reset(security.clientKey(req.ip));
     if (withPin) pinLimiter.refund('pin');
     req.session.regenerate((regenerateErr) => {
       if (regenerateErr) return res.status(500).json({ error: 'Session-Fehler' });
@@ -380,11 +384,11 @@ async function start() {
       return res.status(400).json({ error: `Ungültige Passwort-Daten (mindestens ${security.MIN_PASSWORD_LENGTH} Zeichen erforderlich)` });
     }
 
-    if (rejectTooManyAttempts(req, res)) return;
+    if (rejectTooManyAttempts(req, res, adminLimiter)) return;
     if (!await checkAdminPassword(currentPassword)) {
       return res.status(401).json({ error: 'Aktuelles Passwort ist falsch' });
     }
-    loginLimiter.reset(req.ip);
+    adminLimiter.reset(security.clientKey(req.ip));
 
     await security.setSetting(db, 'admin_password', await security.hashPassword(newPassword));
     // Alle anderen Geräte müssen sich neu anmelden
@@ -425,7 +429,7 @@ async function start() {
         if (!setting || setting.value !== '1') {
           return res.status(403).json({ error: 'Gäste-Bestellung ist deaktiviert' });
         }
-        if (!isStaff(req) && guestOrderLimiter.take(req.ip)) {
+        if (!isStaff(req) && guestOrderLimiter.take(security.clientKey(req.ip))) {
           return res.status(429).json({ error: 'Zu viele Bestellungen. Bitte wende dich an das Personal.' });
         }
         const name = cleanName(customerName);

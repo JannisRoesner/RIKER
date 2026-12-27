@@ -94,13 +94,13 @@ Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter und (falls aktivie
 | Zugang | Darf | Einrichten |
 | --- | --- | --- |
 | Admin-Passwort | alles | `ADMIN_PASSWORD` oder Admin-Bereich |
-| PIN (6 bis 12 Ziffern) | Bestellen, Bezahlen, Küche, SPOCK2 | Admin → PIN für Bediener und SPOCK2 |
+| PIN (8 bis 12 Ziffern) | Bestellen, Bezahlen, Küche, SPOCK2 | Admin → PIN für Bediener und SPOCK2 |
 
 - Bediener geben die PIN einmal pro Gerät ein, die Anmeldung gilt 90 Tage.
 - In SPOCK2 (ab 0.1.17) steht die PIN unter Einstellungen → APIs. Die Anmeldung läuft dann automatisch.
 - Solange keine PIN gesetzt ist, funktioniert nur das Admin-Passwort und SPOCK2 bekommt keine Bestellungen.
 - Nach einer PIN-Änderung brauchen alle Geräte und SPOCK2 die neue PIN.
-- Gegen Durchprobieren: höchstens 10 Versuche in 5 Minuten pro Adresse und 200 falsche PINs pro Stunde insgesamt. Danach geht bis zum Ablauf nur noch das Admin-Passwort. Bereits angemeldete Geräte arbeiten weiter.
+- Gegen Durchprobieren: höchstens 10 Versuche in 5 Minuten pro Adresse (bei IPv6 pro /64-Netz), getrennt für PIN und Admin-Passwort, und 200 falsche PINs pro Stunde insgesamt. Danach geht bis zum Ablauf nur noch das Admin-Passwort. Bereits angemeldete Geräte arbeiten weiter.
 
 | Variable | Standard | Zweck |
 | --- | --- | --- |
