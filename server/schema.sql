@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   item_id INTEGER REFERENCES items(id),
   qty INTEGER DEFAULT 1,
   notes TEXT,
-  paid INTEGER DEFAULT 0
+  paid INTEGER DEFAULT 0,
+  unit_price REAL
 );
 
 CREATE TABLE IF NOT EXISTS tables (
@@ -69,4 +70,11 @@ CREATE TABLE IF NOT EXISTS stations (
   station TEXT PRIMARY KEY,
   last_seen_at TEXT NOT NULL,
   feed_after_id INTEGER DEFAULT 0
+);
+
+-- Admin-Sitzungen (express-session)
+CREATE TABLE IF NOT EXISTS sessions (
+  sid TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
 );

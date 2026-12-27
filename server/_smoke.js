@@ -1,12 +1,15 @@
 // Reusable regression smoke test for RIKER. Run against a live server:
-//   $env:PORT=3999; node index.js   (in one terminal)
-//   node _smoke.js 3999              (in another)
+//   $env:PORT=3999; $env:ADMIN_PASSWORD="smoke-test-passwort"; node index.js   (in one terminal)
+//   $env:ADMIN_PASSWORD="smoke-test-passwort"; node _smoke.js 3999              (in another)
 // Exits non-zero if any check fails. Cleans up the test order it creates.
+// Sets the PIN to a test value, so never run it against a live register.
 const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
 const path = require('path');
 
 const PORT = process.argv[2] || process.env.SMOKE_PORT || '3999';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'smoke-test-passwort';
+const SMOKE_PIN = '804917';
 const base = `http://localhost:${PORT}`;
 const DB_FILE = path.join(__dirname, '..', 'data', 'db.sqlite');
 
@@ -19,6 +22,18 @@ function check(name, cond, extra) {
 }
 
 async function main() {
+  // Alle Prüfungen laufen angemeldet; anon() ist ein Zugriff ohne Anmeldung
+  const anon = globalThis.fetch;
+  let sessionCookie = '';
+  const fetch = (url, options = {}) => anon(url, { ...options, headers: { Cookie: sessionCookie, ...options.headers } });
+
+  // --- Auth ---
+  let r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: ADMIN_PASSWORD }) });
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  check('POST /api/auth/login 200 + cookie', r.status === 200 && !!cookie);
+  sessionCookie = cookie;
+  const auth = { Cookie: cookie, 'Content-Type': 'application/json' };
+
   // --- Public endpoints ---
   const menu = await (await fetch(base + '/api/menu')).json();
   check('GET /api/menu is array', Array.isArray(menu), `categories=${menu.length}`);
@@ -27,15 +42,34 @@ async function main() {
   const pub = await (await fetch(base + '/api/settings')).json();
   check('GET /api/settings has guestOrderingEnabled', typeof pub.guestOrderingEnabled === 'boolean');
 
-  // --- Auth ---
-  let r = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'admin' }) });
-  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
-  check('POST /api/auth/login 200 + cookie', r.status === 200 && !!cookie);
-  const auth = { Cookie: cookie, 'Content-Type': 'application/json' };
-
   // Admin gate without cookie -> 401
-  r = await fetch(base + '/api/admin/items');
+  r = await anon(base + '/api/admin/items');
   check('admin gate rejects anonymous (401)', r.status === 401, `status=${r.status}`);
+
+  // --- Access control ---
+  for (const [method, url] of [
+    ['GET', '/api/orders'], ['GET', '/api/tables'], ['GET', '/api/tables/1/items'], ['GET', '/api/settlements'],
+    ['GET', '/api/station-info'], ['POST', '/api/orders'], ['POST', '/api/orders/1/pay'], ['POST', '/api/orders/1/pay-items'],
+    ['POST', '/api/orders/1/printed'], ['POST', '/api/orders/1/complete'], ['POST', '/api/settlements/1/complete'],
+    ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/pin']
+  ]) {
+    r = await anon(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
+    check(`${method} ${url} rejects anonymous (401)`, r.status === 401, `status=${r.status}`);
+  }
+  const json = { 'Content-Type': 'application/json' };
+  const pinLogin = (pin) => anon(base + '/api/auth/login', { method: 'POST', headers: json, body: JSON.stringify({ pin }) });
+  for (const pin of ['1234', '123456', '000000', 'abcdef']) {
+    r = await fetch(base + '/api/admin/pin', { method: 'POST', headers: json, body: JSON.stringify({ pin }) });
+    check(`weak PIN ${pin} rejected (400)`, r.status === 400, `status=${r.status}`);
+  }
+  r = await fetch(base + '/api/admin/pin', { method: 'POST', headers: json, body: JSON.stringify({ pin: SMOKE_PIN }) });
+  check('POST /api/admin/pin', r.status === 200, `status=${r.status}`);
+  check('wrong PIN rejected (401)', (await pinLogin('999111')).status === 401);
+  r = await pinLogin(SMOKE_PIN);
+  const pinCookie = { Cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+  check('PIN login', r.status === 200);
+  check('PIN grants orders', (await anon(base + '/api/orders?status=open', { headers: pinCookie })).status === 200);
+  check('PIN does not grant admin (401)', (await anon(base + '/api/admin/items', { headers: pinCookie })).status === 401);
 
   // --- Reports ---
   r = await fetch(base + '/api/admin/reports/timeseries', { headers: { Cookie: cookie } });
@@ -117,6 +151,20 @@ async function main() {
     await fetch(base + '/api/admin/settings', { method: 'POST', headers: auth, body: JSON.stringify({ guestOrderingEnabled: false }) });
     r = await fetch(base + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1 }], guest: true, customerName: 'Blocked' }) });
     check('guest order rejected when disabled (403)', r.status === 403, `status=${r.status}`);
+
+    // --- Input validation ---
+    const postOrder = (body) => fetch(base + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const countOrders = async () => (await db.get('SELECT COUNT(*) AS n FROM orders')).n;
+    const before = await countOrders();
+    for (const qty of [-5, 0, 0.5, 500000000, 'abc']) {
+      r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty }] });
+      check(`order with qty ${qty} rejected (400)`, r.status === 400, `status=${r.status}`);
+    }
+    r = await postOrder({ tableNumber: 'gibt-es-nicht', items: [{ id: firstItem.id, qty: 1 }] });
+    check('order for unknown table rejected (400)', r.status === 400, `status=${r.status}`);
+    r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1 }, { id: 99999999, qty: 1 }] });
+    check('order with unknown item rejected (400)', r.status === 400, `status=${r.status}`);
+    check('rejected orders leave nothing behind', (await countOrders()) === before);
 
     // --- Station print ack / per-station complete (SPOCK2 multi-station) ---
     const sid = createdOrderId;

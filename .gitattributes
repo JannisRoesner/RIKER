@@ -1,0 +1,2 @@
+# Muss auch bei einem Checkout unter Windows LF behalten, sonst startet der Container nicht
+*.sh text eol=lf

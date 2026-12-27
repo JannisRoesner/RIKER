@@ -15,6 +15,8 @@ const {
 } = require('docx');
 const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
+const security = require('./security');
+const { InputError, MAX_QTY, cleanName, cleanText, parseItems } = require('./orderInput');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.sqlite');
@@ -23,6 +25,16 @@ const PRINTS_DIR = path.join(__dirname, '..', 'prints');
 async function ensureDirs() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(PRINTS_DIR)) fs.mkdirSync(PRINTS_DIR, { recursive: true });
+}
+
+// Die Bestellung ist hier schon gespeichert und SPOCK2 druckt über die API. Ein
+// Fehler beim Schreiben der Bon-Datei darf sie nicht als gescheitert melden.
+function writePrintFile(filename, text) {
+  try {
+    fs.writeFileSync(path.join(PRINTS_DIR, filename), text);
+  } catch (err) {
+    console.error(`Bon-Datei ${filename} konnte nicht geschrieben werden:`, err.message || err);
+  }
 }
 
 const PRICE_LIST_FONT = 'Calibri';
@@ -112,6 +124,7 @@ async function start() {
   await ensureDirs();
 
   const db = await open({ filename: DB_FILE, driver: sqlite3.Database });
+  await db.configure('busyTimeout', 5000);
 
   // Ensure schema exists (if init script wasn't run)
   const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
@@ -198,6 +211,36 @@ async function start() {
     console.warn('Migration check failed:', err.message || err);
   }
 
+  // Migration: Preis zum Zeitpunkt der Bestellung. Alte Positionen (NULL) rechnen
+  // weiter mit dem aktuellen Artikelpreis.
+  const orderItemCols = await db.all("PRAGMA table_info('order_items')");
+  if (!orderItemCols.find(c => c.name === 'unit_price')) {
+    await db.run('ALTER TABLE order_items ADD COLUMN unit_price REAL');
+    console.log('Migration: added unit_price column to order_items');
+  }
+
+  // Eigene Verbindung für Transaktionen: Auf der gemeinsamen Verbindung würden
+  // gleichzeitige Anfragen in eine fremde Transaktion geraten.
+  const txDb = await open({ filename: DB_FILE, driver: sqlite3.Database });
+  await txDb.configure('busyTimeout', 5000);
+  await txDb.exec('PRAGMA foreign_keys = ON');
+  let txQueue = Promise.resolve();
+  function withTransaction(fn) {
+    const result = txQueue.then(async () => {
+      await txDb.exec('BEGIN IMMEDIATE');
+      try {
+        const value = await fn(txDb);
+        await txDb.exec('COMMIT');
+        return value;
+      } catch (err) {
+        await txDb.exec('ROLLBACK').catch(() => {});
+        throw err;
+      }
+    });
+    txQueue = result.catch(() => {});
+    return result;
+  }
+
   // Ensure orders epoch exists (changes on admin reset, read by SPOCK2)
   try {
     const epoch = await db.get('SELECT value FROM app_settings WHERE key = ?', 'orders_epoch');
@@ -218,34 +261,38 @@ async function start() {
     console.warn('Guest setting init failed:', err.message || err);
   }
 
+  await security.initAdminPassword(db, process.env.ADMIN_PASSWORD);
+  const sessionStore = new security.SqliteSessionStore(db);
+  const loginLimiter = security.createAttemptLimiter();
+  // Zusätzliche Grenze über alle Adressen: Eine PIN ist kurz, und verteilte
+  // Angriffe umgehen die Bremse pro Adresse. Das Admin-Passwort geht weiter.
+  const pinLimiter = security.createAttemptLimiter({ max: 200, windowMs: 60 * 60 * 1000 });
+  const guestOrderLimiter = security.createAttemptLimiter({ max: 30 });
+
   const app = express();
-  app.use(cors());
+  app.disable('x-powered-by');
+  app.set('trust proxy', security.parseTrustProxy(process.env.TRUST_PROXY));
+  app.use(security.securityHeaders);
+  app.use(security.blockCrossSiteWrites);
+  // Die Oberfläche kommt vom selben Server und braucht kein CORS
+  if (process.env.CORS_ORIGIN) {
+    app.use(cors({ origin: process.env.CORS_ORIGIN.split(',').map(o => o.trim()).filter(Boolean) }));
+  }
   app.use(express.json());
   app.use(session({
-    secret: process.env.SESSION_SECRET || 'riker-admin-session-secret',
+    store: sessionStore,
+    secret: await security.resolveSessionSecret(db, process.env.SESSION_SECRET),
     resave: false,
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
       sameSite: 'lax',
-      maxAge: 1000 * 60 * 60 * 24 * 7
+      // "auto": Secure nur bei HTTPS, damit die Anmeldung per HTTP im LAN geht
+      secure: 'auto',
+      maxAge: security.SESSION_MAX_AGE_MS
     }
   }));
 
-  let adminPassword = process.env.ADMIN_PASSWORD || 'admin';
-  const passwordSetting = await db.get('SELECT value FROM app_settings WHERE key = ?', 'admin_password');
-  if (passwordSetting && typeof passwordSetting.value === 'string' && passwordSetting.value.length > 0) {
-    adminPassword = passwordSetting.value;
-  } else {
-    await db.run(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      ['admin_password', adminPassword]
-    );
-  }
-  if (!process.env.ADMIN_PASSWORD && adminPassword === 'admin') {
-    console.warn('⚠️  WARNUNG: Kein ADMIN_PASSWORD gesetzt. Standard-Passwort "admin" wird verwendet.');
-  }
-  
   // Configure multer for file uploads (max 10MB)
   const upload = multer({ 
     storage: multer.memoryStorage(),
@@ -257,18 +304,53 @@ async function start() {
   if (fs.existsSync(publicDir)) app.use(express.static(publicDir));
 
   // API
-  app.post('/api/auth/login', (req, res) => {
-    const { password } = req.body || {};
-    if (!password || typeof password !== 'string') {
-      return res.status(400).json({ error: 'Passwort erforderlich' });
+  async function checkAdminPassword(password) {
+    return security.verifyPassword(password, await security.getSetting(db, 'admin_password'));
+  }
+
+  // Bediener und SPOCK2 (PIN) oder Admin (Passwort)
+  function isStaff(req) {
+    return !!(req.session && (req.session.staff || req.session.authenticated));
+  }
+
+  function requireStaff(req, res, next) {
+    if (isStaff(req)) return next();
+    res.status(401).json({ error: 'Nicht angemeldet' });
+  }
+
+  function rejectTooManyAttempts(req, res, limiter = loginLimiter, key = req.ip) {
+    const retryAfter = limiter.take(key);
+    if (!retryAfter) return false;
+    res.setHeader('Retry-After', String(retryAfter));
+    res.status(429).json({ error: `Zu viele Versuche. Bitte in ${Math.ceil(retryAfter / 60)} Min. erneut versuchen.` });
+    return true;
+  }
+
+  // { pin }: Bediener und SPOCK2. { password }: Admin, darf alles.
+  app.post('/api/auth/login', async (req, res) => {
+    const { password, pin } = req.body || {};
+    const withPin = pin !== undefined;
+    const secret = withPin ? pin : password;
+    if (!secret || typeof secret !== 'string') {
+      return res.status(400).json({ error: withPin ? 'PIN erforderlich' : 'Passwort erforderlich' });
     }
-    if (password !== adminPassword) {
-      return res.status(401).json({ error: 'Falsches Passwort' });
+    if (rejectTooManyAttempts(req, res)) return;
+    if (withPin && rejectTooManyAttempts(req, res, pinLimiter, 'pin')) return;
+    const stored = await security.getSetting(db, withPin ? 'staff_pin' : 'admin_password');
+    if (!await security.verifyPassword(secret, stored)) {
+      return res.status(401).json({ error: withPin ? 'Falsche PIN' : 'Falsches Passwort' });
     }
-    req.session.authenticated = true;
-    req.session.save((err) => {
-      if (err) return res.status(500).json({ error: 'Session-Fehler' });
-      res.json({ success: true });
+    loginLimiter.reset(req.ip);
+    if (withPin) pinLimiter.refund('pin');
+    req.session.regenerate((regenerateErr) => {
+      if (regenerateErr) return res.status(500).json({ error: 'Session-Fehler' });
+      req.session.staff = true;
+      req.session.authenticated = !withPin;
+      if (withPin) req.session.cookie.maxAge = security.PIN_SESSION_MAX_AGE_MS;
+      req.session.save((err) => {
+        if (err) return res.status(500).json({ error: 'Session-Fehler' });
+        res.json({ success: true });
+      });
     });
   });
 
@@ -279,8 +361,12 @@ async function start() {
     });
   });
 
-  app.get('/api/auth/status', (req, res) => {
-    res.json({ authenticated: !!req.session.authenticated });
+  app.get('/api/auth/status', async (req, res) => {
+    res.json({
+      authenticated: !!req.session.authenticated,
+      staff: isStaff(req),
+      pinSet: !!await security.getSetting(db, 'staff_pin')
+    });
   });
 
   app.post('/api/auth/change-password', async (req, res) => {
@@ -290,19 +376,19 @@ async function start() {
 
     const { currentPassword, newPassword } = req.body || {};
 
-    if (!currentPassword || !newPassword || typeof newPassword !== 'string' || newPassword.length < 4) {
-      return res.status(400).json({ error: 'Ungültige Passwort-Daten (mindestens 4 Zeichen erforderlich)' });
+    if (!currentPassword || !newPassword || typeof newPassword !== 'string' || newPassword.length < security.MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Ungültige Passwort-Daten (mindestens ${security.MIN_PASSWORD_LENGTH} Zeichen erforderlich)` });
     }
 
-    if (currentPassword !== adminPassword) {
+    if (rejectTooManyAttempts(req, res)) return;
+    if (!await checkAdminPassword(currentPassword)) {
       return res.status(401).json({ error: 'Aktuelles Passwort ist falsch' });
     }
+    loginLimiter.reset(req.ip);
 
-    adminPassword = newPassword;
-    await db.run(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      ['admin_password', newPassword]
-    );
+    await security.setSetting(db, 'admin_password', await security.hashPassword(newPassword));
+    // Alle anderen Geräte müssen sich neu anmelden
+    await sessionStore.destroyOthers(req.sessionID);
 
     res.json({ success: true });
   });
@@ -323,41 +409,52 @@ async function start() {
 
   app.post('/api/orders', async (req, res) => {
     try {
-      const { tableNumber, items, waiter, guest, customerName } = req.body;
-      if (!tableNumber || !Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'tableNumber and items required' });
+      const { tableNumber: rawTableNumber, items: rawItems, waiter, guest, customerName } = req.body || {};
+      // Ohne Anmeldung sind nur Gast-Bestellungen möglich
+      if (!guest && !isStaff(req)) return res.status(401).json({ error: 'Nicht angemeldet' });
+      if (!rawTableNumber || !Array.isArray(rawItems) || rawItems.length === 0) return res.status(400).json({ error: 'tableNumber and items required' });
+      const tableNumber = cleanText(rawTableNumber);
+      const items = parseItems(rawItems);
 
       // Guest self-ordering: only allowed when feature is enabled
       let isGuest = 0;
       let resolvedCustomerName = null;
-      let resolvedWaiter = waiter || null;
+      let resolvedWaiter = cleanName(waiter) || null;
       if (guest) {
         const setting = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
         if (!setting || setting.value !== '1') {
           return res.status(403).json({ error: 'Gäste-Bestellung ist deaktiviert' });
         }
-        const name = (customerName || '').trim();
+        if (!isStaff(req) && guestOrderLimiter.take(req.ip)) {
+          return res.status(429).json({ error: 'Zu viele Bestellungen. Bitte wende dich an das Personal.' });
+        }
+        const name = cleanName(customerName);
         if (!name) return res.status(400).json({ error: 'Name erforderlich' });
         isGuest = 1;
         resolvedCustomerName = name;
         resolvedWaiter = `GAST ${name}`;
       }
 
-      // calculate total from items referencing menu price
-      let total = 0;
-      for (const it of items) {
-        const row = await db.get('SELECT price FROM items WHERE id = ?', it.id);
-        const price = row ? row.price : 0;
-        total += price * (it.qty || 1);
-      }
+      const { orderId, total } = await withTransaction(async (tx) => {
+        const table = await tx.get('SELECT id FROM tables WHERE number = ?', tableNumber);
+        if (!table) throw new InputError(`Tisch ${tableNumber} gibt es nicht`);
 
-      const result = await db.run('INSERT INTO orders (table_number, waiter, total, status, created_at, is_guest, customer_name) VALUES (?,?,?,?,datetime("now"),?,?)', [tableNumber, resolvedWaiter, total, 'open', isGuest, resolvedCustomerName]);
-      const orderId = result.lastID;
+        // calculate total from items referencing menu price
+        let sum = 0;
+        for (const it of items) {
+          const row = await tx.get('SELECT name, price FROM items WHERE id = ?', it.id);
+          if (!row) throw new InputError('Ein Artikel ist nicht mehr verfügbar. Bitte die Seite neu laden.');
+          it.name = row.name;
+          it.price = row.price;
+          sum += row.price * it.qty;
+        }
 
-      const insertItem = await db.prepare('INSERT INTO order_items (order_id, item_id, qty, notes) VALUES (?,?,?,?)');
-      for (const it of items) {
-        await insertItem.run(orderId, it.id, it.qty || 1, it.notes || '');
-      }
-      await insertItem.finalize();
+        const result = await tx.run('INSERT INTO orders (table_number, waiter, total, status, created_at, is_guest, customer_name) VALUES (?,?,?,?,datetime(\'now\'),?,?)', [tableNumber, resolvedWaiter, sum, 'open', isGuest, resolvedCustomerName]);
+        for (const it of items) {
+          await tx.run('INSERT INTO order_items (order_id, item_id, qty, notes, unit_price) VALUES (?,?,?,?,?)', [result.lastID, it.id, it.qty, it.notes, it.price]);
+        }
+        return { orderId: result.lastID, total: sum };
+      });
 
       // print bon
       const ts = Date.now();
@@ -373,18 +470,16 @@ async function start() {
       lines.push(`Tisch: ${tableNumber}`);
       lines.push('---');
       for (const it of items) {
-        const row = await db.get('SELECT name, price FROM items WHERE id = ?', it.id);
-        const name = row ? row.name : 'unknown';
-        const price = row ? row.price : 0;
-        lines.push(`${it.qty || 1} x ${name} (${price} je) ${it.notes ? '- ' + it.notes : ''}`);
+        lines.push(`${it.qty} x ${it.name} (${it.price} je) ${it.notes ? '- ' + it.notes : ''}`);
       }
       lines.push('---');
       lines.push(`Summe: ${total.toFixed(2)}€`);
 
-      fs.writeFileSync(path.join(PRINTS_DIR, filename), lines.join('\n'));
+      writePrintFile(filename, lines.join('\n'));
 
       res.json({ id: orderId, total });
     } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
       console.error(err);
       res.status(500).json({ error: 'internal' });
     }
@@ -469,7 +564,7 @@ async function start() {
   //                                        bestätigt hat. Damit holt ein Client
   //                                        nach einem Ausfall auch Bestellungen
   //                                        nach, die inzwischen bezahlt/erledigt sind.
-  app.get('/api/orders', async (req, res) => {
+  app.get('/api/orders', requireStaff, async (req, res) => {
     const { status } = req.query;
     const parsed = parseStation(req.query.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -498,13 +593,13 @@ async function start() {
     else rows = await db.all('SELECT * FROM orders ORDER BY created_at DESC');
     // attach items with category info
     for (const o of rows) {
-      o.items = await db.all(`SELECT oi.*, i.name, i.price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
+      o.items = await db.all(`SELECT oi.*, i.name, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
     }
     res.json(rows);
   });
 
-  // Public endpoint for table selection (Bestellen + Bezahlen)
-  app.get('/api/tables', async (req, res) => {
+  // Table selection (Bestellen + Bezahlen)
+  app.get('/api/tables', requireStaff, async (req, res) => {
     try {
       const rows = await db.all('SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC, number ASC');
       res.json(rows);
@@ -531,6 +626,17 @@ async function start() {
   }
 
   app.use('/api/admin', requireAdminAuth);
+
+  // PIN setzen oder ändern. Danach müssen alle anderen Geräte und SPOCK2 die
+  // neue PIN eingeben.
+  app.post('/api/admin/pin', async (req, res) => {
+    const { pin } = req.body || {};
+    const problem = security.pinProblem(pin);
+    if (problem) return res.status(400).json({ error: problem });
+    await security.setSetting(db, 'staff_pin', await security.hashPassword(pin));
+    await sessionStore.destroyOthers(req.sessionID);
+    res.json({ success: true });
+  });
 
   // Admin endpoints: categories, items, tables
   app.get('/api/admin/categories', async (req, res) => {
@@ -616,6 +722,7 @@ async function start() {
       const end = parseInt(match[2], 10);
       
       if (start > end) return res.status(400).json({ error: 'start must be <= end' });
+      if (end - start >= 1000) return res.status(400).json({ error: 'max. 1000 tables at once' });
       
       const results = [];
       for (let i = start; i <= end; i++) {
@@ -643,7 +750,7 @@ async function start() {
     res.json({ ok: true });
   });
 
-  app.post('/api/orders/:id/pay', async (req, res) => {
+  app.post('/api/orders/:id/pay', requireStaff, async (req, res) => {
     const id = req.params.id;
     await db.run('UPDATE orders SET status = ? WHERE id = ?', 'paid', id);
     res.json({ ok: true });
@@ -651,7 +758,7 @@ async function start() {
 
   // Fähigkeiten + Epoche für SPOCK2. Die Epoche ändert sich beim Admin-Reset,
   // damit Stationen erkennen, dass Order-IDs wieder bei 1 beginnen.
-  app.get('/api/station-info', async (req, res) => {
+  app.get('/api/station-info', requireStaff, async (req, res) => {
     try {
       const epoch = await db.get('SELECT value FROM app_settings WHERE key = ?', 'orders_epoch');
       const max = await db.get('SELECT MAX(id) AS maxId FROM orders');
@@ -666,7 +773,7 @@ async function start() {
   // { station, skipped: true }: Bestellung hat nichts für diese Station. Sie
   // verlässt den Feed und gilt für die Station sofort als erledigt, damit sie
   // das Schließen der Bestellung nicht blockiert.
-  app.post('/api/orders/:id/printed', async (req, res) => {
+  app.post('/api/orders/:id/printed', requireStaff, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid id' });
     const parsed = parseStation(req.body && req.body.station);
@@ -702,7 +809,7 @@ async function start() {
   // "complete", wenn jede beteiligte Station fertig ist (siehe maybeCompleteOrder).
   // Mit { station, auto: true } ("Auto-Erledigt nach Druck"): Für diese
   // Bestellung zählt bei allen Stationen schon der Druck als erledigt.
-  app.post('/api/orders/:id/complete', async (req, res) => {
+  app.post('/api/orders/:id/complete', requireStaff, async (req, res) => {
     const id = req.params.id;
     const parsed = parseStation(req.body && req.body.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -739,8 +846,8 @@ async function start() {
     };
   }
 
-  // Public poll for Spock2 — same pattern as GET /api/orders?status=open
-  app.get('/api/settlements', async (req, res) => {
+  // Poll for Spock2 — same pattern as GET /api/orders?status=open
+  app.get('/api/settlements', requireStaff, async (req, res) => {
     try {
       const { status } = req.query;
       const rows = status
@@ -758,7 +865,7 @@ async function start() {
     }
   });
 
-  app.post('/api/settlements/:id/complete', async (req, res) => {
+  app.post('/api/settlements/:id/complete', requireStaff, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'invalid id' });
@@ -778,7 +885,7 @@ async function start() {
   });
 
   // Pay selected order_items for an order (body: { itemIds: [1,2,3] })
-  app.post('/api/orders/:id/pay-items', async (req, res) => {
+  app.post('/api/orders/:id/pay-items', requireStaff, async (req, res) => {
     const orderId = req.params.id;
     const { itemIds } = req.body;
     if (!Array.isArray(itemIds) || itemIds.length === 0) return res.status(400).json({ error: 'itemIds required' });
@@ -801,12 +908,12 @@ async function start() {
 
   // Combined view of unpaid items for a table across all orders
   // Returns each item individually (qty expanded to separate rows) for fine-grained payment selection
-  app.get('/api/tables/:number/items', async (req, res) => {
+  app.get('/api/tables/:number/items', requireStaff, async (req, res) => {
     const tableNumber = req.params.number;
     try {
       const rows = await db.all(
         `SELECT oi.id as id, oi.order_id, oi.qty, oi.notes, COALESCE(oi.paid,0) as paid,
-                i.name, i.price,
+                i.name, COALESCE(oi.unit_price, i.price) as price,
                 o.table_number
          FROM order_items oi
          JOIN items i ON oi.item_id = i.id
@@ -819,7 +926,7 @@ async function start() {
       // Expand rows so each qty unit becomes a separate entry for individual selection
       const expanded = [];
       rows.forEach(row => {
-        for (let i = 0; i < row.qty; i++) {
+        for (let i = 0; i < Math.min(row.qty, MAX_QTY); i++) {
           expanded.push({
             id: `${row.id}-${i}`,  // unique ID per unit
             order_item_id: row.id,  // original order_item id for backend reference
@@ -841,7 +948,7 @@ async function start() {
 
   // Pay selected items across all orders of a table
   // Expects itemIds array with format ["123-0", "123-1", ...] where 123 is order_item_id
-  app.post('/api/tables/:number/pay-items', async (req, res) => {
+  app.post('/api/tables/:number/pay-items', requireStaff, async (req, res) => {
     const tableNumber = req.params.number;
     const { itemIds } = req.body;
     if (!Array.isArray(itemIds) || itemIds.length === 0) return res.status(400).json({ error: 'itemIds required' });
@@ -849,8 +956,8 @@ async function start() {
     try {
       // Parse expanded IDs back to order_item_ids and count how many of each
       const counts = {};
-      itemIds.forEach(id => {
-        const match = String(id).match(/^(\d+)-\d+$/);
+      new Set(itemIds.map(String)).forEach(id => {
+        const match = id.match(/^(\d+)-\d+$/);
         if (match) {
           const oiId = parseInt(match[1], 10);
           counts[oiId] = (counts[oiId] || 0) + 1;
@@ -860,48 +967,52 @@ async function start() {
       const orderItemIds = Object.keys(counts).map(k => parseInt(k, 10));
       if (orderItemIds.length === 0) return res.status(400).json({ error: 'no valid item ids' });
       
-      // Validate these order_items belong to the table
-      const placeholders = orderItemIds.map(() => '?').join(',');
-      const valid = await db.all(
-        `SELECT oi.id, oi.order_id, oi.item_id, oi.qty, oi.notes, COALESCE(oi.paid,0) as paid FROM order_items oi
-         JOIN orders o ON oi.order_id = o.id
-         WHERE o.table_number = ? AND oi.id IN (${placeholders})`,
-        [tableNumber, ...orderItemIds]
-      );
+      const processed = await withTransaction(async (tx) => {
+        // Validate these still unpaid order_items belong to the table
+        const placeholders = orderItemIds.map(() => '?').join(',');
+        const valid = await tx.all(
+          `SELECT oi.id, oi.order_id, oi.item_id, oi.qty, oi.notes, oi.unit_price FROM order_items oi
+           JOIN orders o ON oi.order_id = o.id
+           WHERE o.table_number = ? AND COALESCE(oi.paid,0) = 0 AND oi.id IN (${placeholders})`,
+          [tableNumber, ...orderItemIds]
+        );
       
-      if (valid.length === 0) return res.status(400).json({ error: 'no valid items for table' });
+        if (valid.length === 0) return 0;
       
-      // Handle partial payments by splitting order_items
-      const affectedOrderIds = new Set();
-      for (const row of valid) {
-        const selectedCount = counts[row.id] || 0;
-        if (selectedCount >= row.qty) {
-          // All units selected: mark fully paid
-          await db.run('UPDATE order_items SET paid = 1 WHERE id = ?', row.id);
-          affectedOrderIds.add(row.order_id);
-        } else if (selectedCount > 0 && selectedCount < row.qty) {
-          // Partial payment: split the row
-          // 1. Create new paid row with selectedCount
-          await db.run(
-            'INSERT INTO order_items (order_id, item_id, qty, notes, paid) VALUES (?, ?, ?, ?, 1)',
-            [row.order_id, row.item_id, selectedCount, row.notes]
-          );
-          // 2. Update original row to remaining unpaid qty
-          const remaining = row.qty - selectedCount;
-          await db.run('UPDATE order_items SET qty = ? WHERE id = ?', [remaining, row.id]);
-          affectedOrderIds.add(row.order_id);
+        // Handle partial payments by splitting order_items
+        const affectedOrderIds = new Set();
+        for (const row of valid) {
+          const selectedCount = counts[row.id] || 0;
+          if (selectedCount >= row.qty) {
+            // All units selected: mark fully paid
+            await tx.run('UPDATE order_items SET paid = 1 WHERE id = ?', row.id);
+            affectedOrderIds.add(row.order_id);
+          } else if (selectedCount > 0 && selectedCount < row.qty) {
+            // Partial payment: split the row
+            // 1. Create new paid row with selectedCount
+            await tx.run(
+              'INSERT INTO order_items (order_id, item_id, qty, notes, unit_price, paid) VALUES (?, ?, ?, ?, ?, 1)',
+              [row.order_id, row.item_id, selectedCount, row.notes, row.unit_price]
+            );
+            // 2. Update original row to remaining unpaid qty
+            const remaining = row.qty - selectedCount;
+            await tx.run('UPDATE order_items SET qty = ? WHERE id = ?', [remaining, row.id]);
+            affectedOrderIds.add(row.order_id);
+          }
         }
-      }
       
-      // Mark orders as paid if no unpaid items remain
-      for (const oid of affectedOrderIds) {
-        const unpaid = await db.get('SELECT COUNT(*) as cnt FROM order_items WHERE order_id = ? AND COALESCE(paid,0) = 0', oid);
-        if (unpaid && unpaid.cnt === 0) {
-          await db.run('UPDATE orders SET status = ? WHERE id = ?', 'paid', oid);
+        // Mark orders as paid if no unpaid items remain
+        for (const oid of affectedOrderIds) {
+          const unpaid = await tx.get('SELECT COUNT(*) as cnt FROM order_items WHERE order_id = ? AND COALESCE(paid,0) = 0', oid);
+          if (unpaid && unpaid.cnt === 0) {
+            await tx.run('UPDATE orders SET status = ? WHERE id = ?', 'paid', oid);
+          }
         }
-      }
-      
-      res.json({ ok: true, processed: valid.length });
+        return valid.length;
+      });
+      if (processed === 0) return res.status(409).json({ error: 'Die Posten sind bereits bezahlt oder gehören nicht zu diesem Tisch' });
+
+      res.json({ ok: true, processed });
     } catch (err) {
       console.error('table pay-items error', err);
       res.status(500).json({ error: 'internal' });
@@ -915,14 +1026,14 @@ async function start() {
       const date = (req.query.date || '').trim();
       let query, params;
       if (date) {
-        query = `SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenuePaid
+        query = `SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON oi.item_id = i.id
          WHERE COALESCE(oi.paid,0) = 1 AND DATE(o.created_at) = DATE(?)`;
         params = [date];
       } else {
-        query = `SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenuePaid
+        query = `SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON oi.item_id = i.id
@@ -943,14 +1054,14 @@ async function start() {
       const date = (req.query.date || '').trim();
       let query, params;
       if (date) {
-        query = `SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenueAll
+        query = `SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON oi.item_id = i.id
          WHERE DATE(o.created_at) = DATE(?)`;
         params = [date];
       } else {
-        query = `SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenueAll
+        query = `SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON oi.item_id = i.id`;
@@ -993,7 +1104,7 @@ async function start() {
         query = `SELECT i.id as item_id, i.name,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
-                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * i.price) ELSE 0 END),0) as revenuePaid
+                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
@@ -1005,7 +1116,7 @@ async function start() {
         query = `SELECT i.id as item_id, i.name,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
-                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * i.price) ELSE 0 END),0) as revenuePaid
+                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
@@ -1027,7 +1138,7 @@ async function start() {
       // Bucket size in minutes (default 30)
       const bucket = Math.max(1, Math.min(1440, parseInt(req.query.bucket, 10) || 30));
       const rows = await db.all(
-        `SELECT o.created_at, COALESCE(oi.paid,0) as paid, (oi.qty * i.price) as amount
+        `SELECT o.created_at, COALESCE(oi.paid,0) as paid, (oi.qty * COALESCE(oi.unit_price, i.price)) as amount
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON oi.item_id = i.id
@@ -1209,17 +1320,17 @@ async function start() {
   app.get('/api/admin/export-report', async (req, res) => {
     try {
       const [paidRow, allRow, orders, items, tsRows, products] = await Promise.all([
-        db.get(`SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenuePaid
+        db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenuePaid
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id
                 WHERE COALESCE(oi.paid,0) = 1`),
-        db.get(`SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenueAll
+        db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id`),
         db.all(`SELECT * FROM orders ORDER BY created_at DESC`),
         db.all(`SELECT i.id as item_id, i.name, c.name as category,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
-                COALESCE(SUM(oi.qty * i.price),0) as revenueAll,
-                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * i.price) ELSE 0 END),0) as revenuePaid
+                COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)),0) as revenueAll,
+                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
@@ -1227,7 +1338,7 @@ async function start() {
          GROUP BY i.id, i.name, c.name
          ORDER BY soldQty DESC`),
         db.all(
-          `SELECT o.created_at, COALESCE(oi.paid,0) as paid, (oi.qty * i.price) as amount
+          `SELECT o.created_at, COALESCE(oi.paid,0) as paid, (oi.qty * COALESCE(oi.unit_price, i.price)) as amount
            FROM order_items oi
            JOIN orders o ON oi.order_id = o.id
            JOIN items i ON oi.item_id = i.id
@@ -1284,16 +1395,16 @@ async function start() {
   app.post('/api/admin/prepare-settlement', async (req, res) => {
     try {
       const [paidRow, allRow, orders, items] = await Promise.all([
-        db.get(`SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenuePaid
+        db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenuePaid
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id
                 WHERE COALESCE(oi.paid,0) = 1`),
-        db.get(`SELECT COALESCE(SUM(oi.qty * i.price), 0) as revenueAll
+        db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id`),
         db.all(`SELECT id, status FROM orders`),
         db.all(`SELECT i.name, c.name as category,
                 COALESCE(SUM(oi.qty),0) as soldQty,
-                COALESCE(SUM(oi.qty * i.price),0) as revenueAll,
-                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * i.price) ELSE 0 END),0) as revenuePaid
+                COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)),0) as revenueAll,
+                COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
@@ -1311,7 +1422,7 @@ async function start() {
         generatedAt
       });
       const filename = `order-abrechnung-${Date.now()}.txt`;
-      fs.writeFileSync(path.join(PRINTS_DIR, filename), text);
+      writePrintFile(filename, text);
       const inserted = await db.run(
         `INSERT INTO settlement_slips (status, text, filename, created_at)
          VALUES (?, ?, ?, datetime('now'))`,

@@ -57,8 +57,22 @@ function WaiterLoginModal({ onWaiterSet }) {
   )
 }
 
-function LoginDialog({ onSuccess }) {
-  const [password, setPassword] = useState('')
+// Fetch für Bereiche mit Anmeldung. Bei abgelaufener Sitzung erscheint wieder
+// die Anmeldung; Tisch und Warenkorb bleiben erhalten.
+async function staffFetch(url, options) {
+  const res = await fetch(url, options)
+  if (res.status === 401) {
+    window.dispatchEvent(new Event('riker-session-expired'))
+    throw new Error('Nicht angemeldet')
+  }
+  return res
+}
+
+// Bediener melden sich einmal pro Gerät mit der PIN an, der Admin-Bereich
+// verlangt immer das Admin-Passwort.
+function LoginDialog({ onSuccess, adminOnly = false, pinSet = true }) {
+  const [withPin, setWithPin] = useState(!adminOnly && pinSet)
+  const [secret, setSecret] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -71,49 +85,63 @@ function LoginDialog({ onSuccess }) {
       const res = await fetch('api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password })
+        body: JSON.stringify(withPin ? { pin: secret } : { password: secret })
       })
       const data = await res.json()
       if (!res.ok) {
         setError(data.error || 'Login fehlgeschlagen')
-        setPassword('')
+        setSecret('')
       } else {
-        onSuccess?.()
+        onSuccess?.({ staff: true, authenticated: !withPin })
       }
     } catch {
       setError('Login fehlgeschlagen')
-      setPassword('')
+      setSecret('')
     } finally {
       setLoading(false)
     }
+  }
+
+  function toggleMode() {
+    setWithPin(p => !p)
+    setSecret('')
+    setError('')
   }
 
   return (
     <div className="login-dialog-overlay">
       <div className="login-dialog">
         <h2>Anmeldung erforderlich</h2>
-        <p>Bitte geben Sie das Passwort ein, um fortzufahren.</p>
+        <p>{withPin ? 'Bitte die PIN eingeben. Das ist auf diesem Gerät nur einmal nötig.' : 'Bitte das Admin-Passwort eingeben.'}</p>
 
         <form onSubmit={handleSubmit}>
           <div className="login-form-group">
-            <label htmlFor="password">Passwort:</label>
+            <label htmlFor="password">{withPin ? 'PIN:' : 'Admin-Passwort:'}</label>
             <input
+              key={withPin ? 'pin' : 'password'}
               id="password"
               type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              inputMode={withPin ? 'numeric' : undefined}
+              autoComplete={withPin ? 'off' : 'current-password'}
+              value={secret}
+              onChange={(e) => setSecret(withPin ? e.target.value.replace(/\D/g, '') : e.target.value)}
               autoFocus
               disabled={loading}
-              placeholder="Passwort eingeben"
+              placeholder={withPin ? 'PIN eingeben' : 'Passwort eingeben'}
             />
           </div>
 
           {error && <div className="login-error">{error}</div>}
 
-          <button type="submit" disabled={loading || !password}>
+          <button type="submit" disabled={loading || !secret}>
             {loading ? 'Anmelden...' : 'Anmelden'}
           </button>
         </form>
+        {!adminOnly && pinSet && (
+          <button type="button" className="login-switch" onClick={toggleMode}>
+            {withPin ? 'Mit Admin-Passwort anmelden' : 'Mit PIN anmelden'}
+          </button>
+        )}
       </div>
     </div>
   )
@@ -256,6 +284,8 @@ function StaffApp() {
   const [tables, setTables] = useState([])
   const [navOpen, setNavOpen] = useState(false)
   const [adminAuthenticated, setAdminAuthenticated] = useState(false)
+  const [staffAuthenticated, setStaffAuthenticated] = useState(null) // null = wird geprüft
+  const [pinSet, setPinSet] = useState(true)
 
   useEffect(() => {
     // Load waiter from localStorage
@@ -267,9 +297,22 @@ function StaffApp() {
     }
 
     fetch('api/menu').then(r => r.json()).then(setMenu)
-    fetch('api/tables').then(r=>r.json()).then(ts => setTables(ts))
-    fetch('api/auth/status').then(r => r.json()).then(data => setAdminAuthenticated(!!data.authenticated)).catch(() => setAdminAuthenticated(false))
+    fetch('api/auth/status').then(r => r.json()).then(applyLogin).catch(() => setStaffAuthenticated(false))
+
+    const onExpired = () => { setAdminAuthenticated(false); setStaffAuthenticated(false) }
+    window.addEventListener('riker-session-expired', onExpired)
+    return () => window.removeEventListener('riker-session-expired', onExpired)
   }, [])
+
+  useEffect(() => {
+    if (staffAuthenticated) staffFetch('api/tables').then(r=>r.json()).then(setTables).catch(() => {})
+  }, [staffAuthenticated])
+
+  function applyLogin(status) {
+    setAdminAuthenticated(!!status.authenticated)
+    setStaffAuthenticated(!!status.staff)
+    if (status.pinSet !== undefined) setPinSet(status.pinSet)
+  }
 
   function handleWaiterSet(name) {
     setWaiter(name)
@@ -354,12 +397,20 @@ function StaffApp() {
       else { grouped.push({ id: i.id, qty: i.qty, notes: i.notes }) }
     }
     const body = { tableNumber: table, items: grouped, waiter }
-    const res = await fetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    const data = await res.json()
+    const res = await staffFetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { alert(data.error || 'Bestellung fehlgeschlagen'); return }
     alert('Bestellung gesendet — Nr. ' + data.id + '\nSumme: ' + data.total.toFixed(2) + '€')
     setCart([])
     // Nach dem Abschicken Tisch automatisch leeren
     setTable('')
+  }
+
+  if (staffAuthenticated === null) return null
+  if (!staffAuthenticated) {
+    return (
+      <LoginDialog pinSet={pinSet} onSuccess={applyLogin} />
+    )
   }
 
   return (
@@ -422,7 +473,7 @@ function StaffApp() {
         {view === 'service' && <Service />}
         {view === 'admin' && (adminAuthenticated
           ? <Admin onRefreshMenu={() => fetch('api/menu').then(r=>r.json()).then(setMenu)} />
-          : <LoginDialog onSuccess={() => setAdminAuthenticated(true)} />)}
+          : <LoginDialog adminOnly onSuccess={applyLogin} />)}
       </main>
 
       {showWaiterModal && (
@@ -510,7 +561,7 @@ function Kitchen() {
     let cancelled = false
     async function tick() {
       try {
-        const os = await (await fetch('api/orders?status=open')).json()
+        const os = await (await staffFetch('api/orders?status=open')).json()
         if (cancelled) return
         setOrders(os)
       } catch {}
@@ -521,7 +572,7 @@ function Kitchen() {
   }, [])
 
   async function markDone(id) {
-    await fetch(`/api/orders/${id}/complete`, { method: 'POST' })
+    await staffFetch(`/api/orders/${id}/complete`, { method: 'POST' })
     setOrders(orders.filter(o=>o.id!==id))
   }
 
@@ -567,14 +618,15 @@ function Service() {
   const [table, setTable] = useState('')
   const [items, setItems] = useState([])
   const [selected, setSelected] = useState(new Set())
+  const [paying, setPaying] = useState(false)
 
   useEffect(() => {
-    fetch('api/tables').then(r=>r.json()).then(setTables)
+    staffFetch('api/tables').then(r=>r.json()).then(setTables)
   }, [])
 
   useEffect(() => {
     if (!table) { setItems([]); setSelected(new Set()); return }
-    fetch(`/api/tables/${encodeURIComponent(table)}/items`).then(r=>r.json()).then(rows => { 
+    staffFetch(`/api/tables/${encodeURIComponent(table)}/items`).then(r=>r.json()).then(rows => { 
       setItems(rows); 
       setSelected(new Set()) 
     })
@@ -588,12 +640,23 @@ function Service() {
 
   async function paySelected() {
     const ids = Array.from(selected)
-    if (!table || ids.length === 0) return
-    const res = await fetch(`/api/tables/${encodeURIComponent(table)}/pay-items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: ids }) })
-    if (!res.ok) { alert('Bezahlen fehlgeschlagen'); return }
-    // reload items
-    const rows = await (await fetch(`/api/tables/${encodeURIComponent(table)}/items`)).json()
-    setItems(rows); setSelected(new Set())
+    // Doppeltippen würde bei Teilmengen eine zweite Einheit bezahlen
+    if (!table || ids.length === 0 || paying) return
+    setPaying(true)
+    try {
+      const res = await staffFetch(`/api/tables/${encodeURIComponent(table)}/pay-items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: ids }) })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        alert(data.error || 'Bezahlen fehlgeschlagen')
+      }
+      // reload items
+      const rows = await (await staffFetch(`/api/tables/${encodeURIComponent(table)}/items`)).json()
+      setItems(rows); setSelected(new Set())
+    } catch {
+      alert('Bezahlen fehlgeschlagen')
+    } finally {
+      setPaying(false)
+    }
   }
 
   if (!table) {
@@ -635,7 +698,7 @@ function Service() {
         </ul>
         <div className="pay-actions">
           <strong>Summe: {total.toFixed(2)}€</strong>
-          <button className="btn btn-primary" onClick={paySelected} disabled={selected.size===0}>Bezahlen</button>
+          <button className="btn btn-primary" onClick={paySelected} disabled={selected.size===0 || paying}>Bezahlen</button>
         </div>
       </div>
     </div>
@@ -663,11 +726,11 @@ function AdminDashboard() {
     async function tick() {
       try {
         const [s, sa, ord, it, ts] = await Promise.all([
-          fetch('api/admin/reports/summary').then(r => r.json()),
-          fetch('api/admin/reports/summary-all').then(r => r.json()),
-          fetch('api/admin/reports/orders').then(r => r.json()),
-          fetch('api/admin/reports/items').then(r => r.json()),
-          fetch('api/admin/reports/timeseries').then(r => r.json())
+          staffFetch('api/admin/reports/summary').then(r => r.json()),
+          staffFetch('api/admin/reports/summary-all').then(r => r.json()),
+          staffFetch('api/admin/reports/orders').then(r => r.json()),
+          staffFetch('api/admin/reports/items').then(r => r.json()),
+          staffFetch('api/admin/reports/timeseries').then(r => r.json())
         ])
         if (cancelled) return
         setSummary({ paid: s.revenuePaid || 0, all: sa.revenueAll || 0 })
@@ -780,10 +843,10 @@ function Admin({ onRefreshMenu }) {
 
   useEffect(() => { load(); }, [])
   function load() {
-    fetch('api/admin/categories').then(r=>r.json()).then(setCategories)
-    fetch('api/admin/items').then(r=>r.json()).then(setItems)
-    fetch('api/admin/tables').then(r=>r.json()).then(setTables)
-    fetch('api/admin/settings').then(r=>r.json()).then(d => setGuestEnabled(!!d.guestOrderingEnabled)).catch(()=>{})
+    staffFetch('api/admin/categories').then(r=>r.json()).then(setCategories)
+    staffFetch('api/admin/items').then(r=>r.json()).then(setItems)
+    staffFetch('api/admin/tables').then(r=>r.json()).then(setTables)
+    staffFetch('api/admin/settings').then(r=>r.json()).then(d => setGuestEnabled(!!d.guestOrderingEnabled)).catch(()=>{})
   }
 
   // PUT an item while preserving fields not being changed (incl. color)
@@ -797,14 +860,14 @@ function Admin({ onRefreshMenu }) {
       color: it.color || null,
       ...patch
     }
-    await fetch('api/admin/items/'+it.id, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) })
+    await staffFetch('api/admin/items/'+it.id, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) })
     load(); onRefreshMenu && onRefreshMenu()
   }
 
   async function toggleGuest(next) {
     setSavingGuest(true)
     try {
-      const res = await fetch('api/admin/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ guestOrderingEnabled: next }) })
+      const res = await staffFetch('api/admin/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ guestOrderingEnabled: next }) })
       const d = await res.json()
       setGuestEnabled(!!d.guestOrderingEnabled)
     } catch {
@@ -816,7 +879,7 @@ function Admin({ onRefreshMenu }) {
 
   async function downloadPricelist() {
     try {
-      const res = await fetch('/api/admin/export-pricelist')
+      const res = await staffFetch('/api/admin/export-pricelist')
       if (!res.ok) throw new Error('Download fehlgeschlagen')
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
@@ -835,7 +898,7 @@ function Admin({ onRefreshMenu }) {
   async function downloadCompleteReport() {
     setReportBusy(true)
     try {
-      const res = await fetch('/api/admin/export-report')
+      const res = await staffFetch('/api/admin/export-report')
       if (!res.ok) throw new Error('Download fehlgeschlagen')
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
@@ -856,7 +919,7 @@ function Admin({ onRefreshMenu }) {
   async function prepareSettlement() {
     setSettlementBusy(true)
     try {
-      const res = await fetch('/api/admin/prepare-settlement', { method: 'POST' })
+      const res = await staffFetch('/api/admin/prepare-settlement', { method: 'POST' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Abrechnung fehlgeschlagen')
       alert(`Abrechnungszettel #${data.id} ist bereit — Spock2 holt ihn über die API.`)
@@ -869,14 +932,14 @@ function Admin({ onRefreshMenu }) {
 
   async function addCategory() {
     if (!newCat) return alert('Name required')
-    await fetch('api/admin/categories', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ name: newCat }) })
+    await staffFetch('api/admin/categories', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ name: newCat }) })
     setNewCat('')
     load()
   }
 
   async function addItem() {
     if (!newItem.name) return alert('Name required')
-    await fetch('api/admin/items', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ name: newItem.name, category_id: newItem.category_id || null, price: parseFloat(newItem.price)||0, available: 1, note_options: newItem.note_options || null, color: newItem.color || null }) })
+    await staffFetch('api/admin/items', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ name: newItem.name, category_id: newItem.category_id || null, price: parseFloat(newItem.price)||0, available: 1, note_options: newItem.note_options || null, color: newItem.color || null }) })
     setNewItem({ name: '', category_id: '', price: '', note_options: '', color: '' })
     load(); onRefreshMenu && onRefreshMenu()
   }
@@ -886,7 +949,7 @@ function Admin({ onRefreshMenu }) {
     
     // Check if input is a range (e.g., "1-30")
     if (newTable.includes('-')) {
-      const res = await fetch('api/admin/tables', { 
+      const res = await staffFetch('api/admin/tables', { 
         method: 'POST', 
         headers:{'Content-Type':'application/json'}, 
         body: JSON.stringify({ range: newTable }) 
@@ -897,7 +960,7 @@ function Admin({ onRefreshMenu }) {
       }
     } else {
       // Single table
-      await fetch('api/admin/tables', { 
+      await staffFetch('api/admin/tables', { 
         method: 'POST', 
         headers:{'Content-Type':'application/json'}, 
         body: JSON.stringify({ number: newTable }) 
@@ -907,13 +970,13 @@ function Admin({ onRefreshMenu }) {
     load()
   }
 
-  async function delItem(id) { if (!confirm('löschen?')) return; await fetch('api/admin/items/'+id, { method: 'DELETE' }); load(); onRefreshMenu && onRefreshMenu() }
-  async function delCategory(id) { if (!confirm('löschen?')) return; await fetch('api/admin/categories/'+id, { method: 'DELETE' }); load(); }
-  async function delTable(id) { if (!confirm('löschen?')) return; await fetch('api/admin/tables/'+id, { method: 'DELETE' }); load(); }
+  async function delItem(id) { if (!confirm('löschen?')) return; await staffFetch('api/admin/items/'+id, { method: 'DELETE' }); load(); onRefreshMenu && onRefreshMenu() }
+  async function delCategory(id) { if (!confirm('löschen?')) return; await staffFetch('api/admin/categories/'+id, { method: 'DELETE' }); load(); }
+  async function delTable(id) { if (!confirm('löschen?')) return; await staffFetch('api/admin/tables/'+id, { method: 'DELETE' }); load(); }
 
   async function downloadProducts(mode) {
     try {
-      const res = await fetch(`/api/admin/export-products?mode=${encodeURIComponent(mode)}`)
+      const res = await staffFetch(`/api/admin/export-products?mode=${encodeURIComponent(mode)}`)
       if (!res.ok) throw new Error('Download fehlgeschlagen')
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
@@ -948,6 +1011,8 @@ function Admin({ onRefreshMenu }) {
           </div>
         </div>
       </div>
+
+      <PinPanel />
 
       <div className="panel span-2 guest-panel">
         <h3>Gäste-Bestellung <span className="badge experimental">experimentell</span></h3>
@@ -1031,7 +1096,7 @@ function Admin({ onRefreshMenu }) {
         <AdminResetModal onClose={()=>setShowReset(false)} onConfirm={async ()=>{
           const sure = confirm('Wirklich alle Bestellungen löschen und Kasse auf Null setzen?')
           if (!sure) return
-          const res = await fetch('api/admin/reset', { method: 'POST' })
+          const res = await staffFetch('api/admin/reset', { method: 'POST' })
           if (res.ok) {
             alert('Kasse wurde zurückgesetzt.')
           } else {
@@ -1045,7 +1110,7 @@ function Admin({ onRefreshMenu }) {
           item={editingItemOptions}
           onClose={() => setEditingItemOptions(null)}
           onSave={async (noteOptions) => {
-            await fetch('api/admin/items/'+editingItemOptions.id, {
+            await staffFetch('api/admin/items/'+editingItemOptions.id, {
               method: 'PUT',
               headers: {'Content-Type':'application/json'},
               body: JSON.stringify({
@@ -1101,8 +1166,8 @@ function PasswordChangeDialog({ onClose }) {
     setError('')
     setSuccess('')
 
-    if (newPassword.length < 4) {
-      setError('Neues Passwort muss mindestens 4 Zeichen lang sein')
+    if (newPassword.length < 12) {
+      setError('Neues Passwort muss mindestens 12 Zeichen lang sein')
       return
     }
 
@@ -1147,11 +1212,11 @@ function PasswordChangeDialog({ onClose }) {
             </div>
             <div>
               <label htmlFor="newPassword">Neues Passwort</label>
-              <input id="newPassword" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} disabled={loading} required minLength={4} />
+              <input id="newPassword" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} disabled={loading} required minLength={12} />
             </div>
             <div>
               <label htmlFor="confirmPassword">Neues Passwort bestätigen</label>
-              <input id="confirmPassword" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={loading} required minLength={4} />
+              <input id="confirmPassword" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={loading} required minLength={12} />
             </div>
           </div>
           {error && <div style={{marginTop:10, color:'#ff6b6b'}}>{error}</div>}
@@ -1162,6 +1227,49 @@ function PasswordChangeDialog({ onClose }) {
           </div>
         </form>
       </div>
+    </div>
+  )
+}
+
+function PinPanel() {
+  const [pinSet, setPinSet] = useState(null)
+  const [pin, setPin] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    fetch('api/auth/status').then(r => r.json()).then(d => setPinSet(!!d.pinSet)).catch(() => {})
+  }, [])
+
+  async function savePin(e) {
+    e.preventDefault()
+    if (pinSet && !confirm('PIN ändern? Alle anderen Geräte und SPOCK2 brauchen danach die neue PIN. Bis dahin druckt SPOCK2 nicht.')) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const res = await staffFetch('api/admin/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) })
+      const data = await res.json()
+      setMessage(res.ok ? 'PIN gespeichert.' : data.error)
+      if (res.ok) { setPin(''); setPinSet(true) }
+    } catch {
+      setMessage('Speichern fehlgeschlagen')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="panel span-2">
+      <h3>PIN für Bediener und SPOCK2</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        {pinSet === false && <strong>Noch keine PIN gesetzt: Bediener und SPOCK2 haben keinen Zugang. </strong>}
+        Bediener geben sie einmal pro Gerät ein, in SPOCK2 steht sie unter „Einstellungen → APIs“.
+      </p>
+      <form className="form-row" onSubmit={savePin}>
+        <input id="staff-pin" type="text" inputMode="numeric" autoComplete="off" aria-label="Neue PIN" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Neue PIN, 6 bis 12 Ziffern" />
+        <button type="submit" className="btn btn-primary" disabled={busy || pin.length < 6}>{pinSet ? 'PIN ändern' : 'PIN setzen'}</button>
+      </form>
+      {message && <p className="muted">{message}</p>}
     </div>
   )
 }
@@ -1268,7 +1376,7 @@ function ImportProductsModal({ onClose, onSuccess }) {
       const formData = new FormData()
       formData.append('file', file)
       
-      const res = await fetch('api/admin/import-products', {
+      const res = await staffFetch('api/admin/import-products', {
         method: 'POST',
         body: formData
       })

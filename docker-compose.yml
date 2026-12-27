@@ -7,12 +7,28 @@ services:
     container_name: riker
     environment:
       - NODE_ENV=production
+      # Ohne ADMIN_PASSWORD erzeugt RIKER beim ersten Start eines (docker logs riker)
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      # Nur hinter einem HTTPS-Proxy setzen, z. B. 1
+      - TRUST_PROXY=${TRUST_PROXY:-}
     ports:
-      - "3000:3000"
+      # Hinter einem Proxy auf demselben Rechner: RIKER_BIND=127.0.0.1
+      - "${RIKER_BIND:-0.0.0.0}:3000:3000"
     volumes:
       - riker-data:/app/data
       - riker-prints:/app/prints
     restart: unless-stopped
+    mem_limit: 1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Nur für den Start: Volumes übergeben und zum Benutzer "node" wechseln
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3000/api/menu', (r)=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
       interval: 30s

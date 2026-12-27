@@ -1,0 +1,11 @@
+node_modules/
+client/dist/
+
+# Betriebsdaten: Bestellungen, Passwort-Hash, Bons
+data/
+prints/
+
+.env
+.env.*
+!.env.example
+*.log
