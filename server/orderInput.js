@@ -1,6 +1,9 @@
 // Prüfung eingehender Bestellungen (Kasse und Gäste)
 
+// Gilt pro Position und für die ganze Bestellung. Das Bezahlen listet jedes
+// Stück einzeln auf und wäre mit riesigen Mengen nicht mehr benutzbar.
 const MAX_QTY = 999;
+const MAX_GUEST_QTY = 50;
 const MAX_LINES = 100;
 const MAX_NOTES = 500;
 const MAX_NAME = 100;
@@ -28,15 +31,19 @@ function parseQty(value) {
   return qty;
 }
 
-function parseItems(items) {
+function parseItems(items, maxTotal = MAX_QTY) {
   if (items.length > MAX_LINES) throw new InputError(`Zu viele Positionen (höchstens ${MAX_LINES})`);
-  return items.map(it => {
+  const parsed = items.map(it => {
     const id = it && Number(it.id);
     if (!Number.isInteger(id) || id <= 0) throw new InputError('Ungültiger Artikel');
     const notes = cleanText(it.notes);
     if (notes.length > MAX_NOTES) throw new InputError(`Notiz zu lang (höchstens ${MAX_NOTES} Zeichen)`);
     return { id, qty: parseQty(it.qty), notes };
   });
+  if (parsed.reduce((sum, it) => sum + it.qty, 0) > maxTotal) {
+    throw new InputError(`Zu viele Artikel in einer Bestellung (höchstens ${maxTotal})`);
+  }
+  return parsed;
 }
 
-module.exports = { InputError, MAX_QTY, cleanName, cleanText, parseItems };
+module.exports = { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems };

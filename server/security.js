@@ -20,6 +20,22 @@ function isHash(value) {
   return typeof value === 'string' && value.startsWith(HASH_PREFIX);
 }
 
+// Passwort-Prüfungen laufen nacheinander. scrypt teilt sich die Threads mit
+// SQLite, viele gleichzeitige Logins würden sonst die ganze Kasse anhalten.
+const MAX_WAITING_LOGINS = 50;
+let waitingLogins = 0;
+let loginQueue = Promise.resolve();
+
+class BusyError extends Error {}
+
+function queueLogin(fn) {
+  if (waitingLogins >= MAX_WAITING_LOGINS) return Promise.reject(new BusyError('login queue full'));
+  waitingLogins++;
+  const result = loginQueue.then(fn).finally(() => { waitingLogins--; });
+  loginQueue = result.catch(() => {});
+  return result;
+}
+
 async function verifyPassword(password, stored) {
   if (typeof password !== 'string' || !isHash(stored)) return false;
   const [, salt, key] = stored.split('$');
@@ -153,11 +169,13 @@ class SqliteSessionStore extends session.Store {
 // Bremst das Durchprobieren von Passwörtern, pro Adresse
 function createAttemptLimiter({ max = 10, windowMs = 5 * 60 * 1000 } = {}) {
   const attempts = new Map();
+  let lastCleanup = 0;
   return {
     // Zählt den Versuch sofort, damit parallele Anfragen nicht vorbeikommen
     take(key) {
       const now = Date.now();
-      if (attempts.size > 1000) {
+      if (attempts.size > 1000 && now - lastCleanup > 10000) {
+        lastCleanup = now;
         for (const [k, v] of attempts) if (v.resetAt <= now) attempts.delete(k);
       }
       let entry = attempts.get(key);
@@ -238,6 +256,7 @@ function parseTrustProxy(value) {
 }
 
 module.exports = {
+  BusyError,
   MIN_PASSWORD_LENGTH,
   PIN_SESSION_MAX_AGE_MS,
   SESSION_MAX_AGE_MS,
@@ -250,6 +269,7 @@ module.exports = {
   initAdminPassword,
   parseTrustProxy,
   pinProblem,
+  queueLogin,
   resolveSessionSecret,
   securityHeaders,
   setSetting,
