@@ -51,7 +51,7 @@ async function main() {
     ['GET', '/api/orders'], ['GET', '/api/tables'], ['GET', '/api/tables/1/items'], ['GET', '/api/settlements'],
     ['GET', '/api/station-info'], ['POST', '/api/orders'], ['POST', '/api/orders/1/pay'], ['POST', '/api/orders/1/pay-items'],
     ['POST', '/api/orders/1/printed'], ['POST', '/api/orders/1/complete'], ['POST', '/api/settlements/1/complete'],
-    ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/pin']
+    ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/pin'], ['POST', '/api/admin/legal']
   ]) {
     r = await anon(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
     check(`${method} ${url} rejects anonymous (401)`, r.status === 401, `status=${r.status}`);
@@ -70,6 +70,23 @@ async function main() {
   check('PIN login', r.status === 200);
   check('PIN grants orders', (await anon(base + '/api/orders?status=open', { headers: pinCookie })).status === 200);
   check('PIN does not grant admin (401)', (await anon(base + '/api/admin/items', { headers: pinCookie })).status === 401);
+
+  // --- Impressum und Datenschutz ---
+  const readLegal = async () => (await anon(base + '/api/legal')).json();
+  const saveLegal = (body) => fetch(base + '/api/admin/legal', { method: 'POST', headers: json, body: JSON.stringify(body) });
+  const legalBefore = await readLegal();
+  check('PIN does not grant legal settings (401)', (await anon(base + '/api/admin/legal', { method: 'POST', headers: { ...json, ...pinCookie }, body: '{}' })).status === 401);
+  for (const imprintUrl of ['javascript:alert(1)', 'data:text/html,x', 'https://', 'https://user:pw@example.org', 5]) {
+    check(`imprint link ${imprintUrl} rejected (400)`, (await saveLegal({ imprintUrl, controller: 'darf nicht gespeichert werden' })).status === 400);
+  }
+  check('rejected legal settings change nothing', JSON.stringify(await readLegal()) === JSON.stringify(legalBefore));
+  r = await saveLegal({ imprintUrl: 'www.example.org/?page_id=1', controller: 'Verein\r\nStraße 1' });
+  const legal = await readLegal();
+  check('legal settings public after saving', r.status === 200 && legal.imprintUrl === 'https://www.example.org/?page_id=1' && legal.controller === 'Verein\nStraße 1');
+  check('legal settings keep fields not sent', legal.hosting === legalBefore.hosting);
+  await saveLegal(legalBefore);
+  r = await anon(base + '/datenschutz');
+  check('GET /datenschutz without login or cookie', r.status === 200 && !r.headers.get('set-cookie'));
 
   // --- Reports ---
   r = await fetch(base + '/api/admin/reports/timeseries', { headers: { Cookie: cookie } });

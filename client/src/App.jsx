@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import logo from './bildmarke.png'
+import { LegalLinks, LegalPanel, PrivacyPage } from './Legal'
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, Cell
@@ -142,6 +143,7 @@ function LoginDialog({ onSuccess, adminOnly = false, pinSet = true }) {
             {withPin ? 'Mit Admin-Passwort anmelden' : 'Mit PIN anmelden'}
           </button>
         )}
+        <LegalLinks />
       </div>
     </div>
   )
@@ -266,7 +268,9 @@ function Cart({ items, onRemove, onSubmit, onEditNotes, table }) {
 
 export default function App() {
   // Lightweight path routing: /<Tischnummer> opens the guest self-order view.
-  const guestMatch = (typeof window !== 'undefined' ? window.location.pathname : '/').match(/^\/(\d+)\/?$/)
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  if (/^\/datenschutz\/?$/i.test(pathname)) return <PrivacyPage />
+  const guestMatch = pathname.match(/^\/(\d+)\/?$/)
   if (guestMatch) {
     return <GuestOrder tableNumber={guestMatch[1]} />
   }
@@ -474,6 +478,7 @@ function StaffApp() {
         {view === 'admin' && (adminAuthenticated
           ? <Admin onRefreshMenu={() => fetch('api/menu').then(r=>r.json()).then(setMenu)} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}
+        <LegalLinks />
       </main>
 
       {showWaiterModal && (
@@ -1013,6 +1018,8 @@ function Admin({ onRefreshMenu }) {
       </div>
 
       <PinPanel />
+
+      <LegalPanel staffFetch={staffFetch} />
 
       <div className="panel span-2 guest-panel">
         <h3>Gäste-Bestellung <span className="badge experimental">experimentell</span></h3>
@@ -1603,6 +1610,7 @@ function GuestOrder({ tableNumber }) {
             </div>
           </div>
         )}
+        <LegalLinks />
       </main>
 
       {editingItem && (

@@ -436,3 +436,20 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 /* ---- Guest self-order view ---- */
 .guest-app .guest-notice { max-width: 640px; margin: 0 auto; text-align:center }
 .guest-app .guest-notice h2 { margin-top: 0 }
+
+/* ---- Impressum und Datenschutz ---- */
+.legal-links { display:flex; justify-content:center; gap:20px; padding:16px; font-size:14px }
+.legal-links a { color: var(--muted) }
+.login-dialog .legal-links { padding:16px 0 0 }
+.login-dialog .legal-links a { color:#555 }
+.panel a { color:#a5b4fc }
+.legal-page { max-width: 760px; margin: 0 auto; line-height:1.6; overflow-wrap: anywhere }
+.legal-page h1 { margin-top:0; font-size:1.6rem }
+.legal-page h2 { margin:1.6em 0 0.4em; font-size:1.2rem }
+.legal-page h3 { margin:1.2em 0 0.4em; font-size:1rem }
+.legal-page ul { list-style:disc; padding-left:1.4em }
+.legal-page li { display:list-item; padding:2px 0; border:none }
+.legal-text { white-space: pre-line }
+.legal-form { display:grid; gap:6px }
+.legal-form input, .legal-form textarea { margin-bottom:8px; font:inherit; resize:vertical }
+.legal-form .btn { justify-self:start }
