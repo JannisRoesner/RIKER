@@ -16,6 +16,7 @@ const {
 const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
 const security = require('./security');
+const { getLegal, saveLegal } = require('./legal');
 const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems } = require('./orderInput');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
@@ -638,6 +639,16 @@ async function start() {
     }
   });
 
+  // Impressum-Link und Angaben der Datenschutzseite, ohne Anmeldung lesbar
+  app.get('/api/legal', async (req, res) => {
+    try {
+      res.json(await getLegal(db));
+    } catch (err) {
+      console.error('GET /api/legal', err);
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
   function requireAdminAuth(req, res, next) {
     if (!req.session || !req.session.authenticated) {
       return res.status(401).json({ error: 'Nicht angemeldet' });
@@ -1214,6 +1225,17 @@ async function start() {
       const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
       res.json({ guestOrderingEnabled: row ? row.value === '1' : false });
     } catch (err) {
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
+  app.post('/api/admin/legal', async (req, res) => {
+    try {
+      await saveLegal(db, req.body || {});
+      res.json(await getLegal(db));
+    } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
+      console.error('POST /api/admin/legal', err);
       res.status(500).json({ error: 'db error' });
     }
   });

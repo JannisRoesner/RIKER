@@ -17,6 +17,12 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Namenseingabe erforderlich; Bestellungen werden auf dem Bon ausdrücklich als „GAST <Name>" ausgewiesen
 - Im Admin-Bereich per Schalter an-/abschaltbar; bei deaktivierter Funktion werden Gast-Bestellungen serverseitig abgelehnt
 
+### Impressum und Datenschutz
+- `/datenschutz` ist ohne Anmeldung erreichbar und beschreibt, welche Daten RIKER verarbeitet
+- Links zu Impressum und Datenschutz auf der Anmeldeseite, der Gastseite und am Ende jeder Kassenseite
+- Impressum-Link, Verantwortlicher, Hosting und Speicherdauer unter Admin → Impressum und Datenschutz eintragen. Ohne Eintrag erscheint kein Impressum-Link
+- Wer ändert, was RIKER speichert, muss den Text in `client/src/Legal.jsx` anpassen
+
 ### Küche
 - Übersicht offener Bestellungen mit Auto‑Refresh (3 s)- Artikel nach Kategorien gruppiert für bessere Übersicht- Einzelne Bestellungen als „Erledigt“ markieren
 
@@ -89,7 +95,7 @@ docker run --rm -v riker-prints:/prints -v ${PWD}:/backup alpine tar xzf /backup
 
 ### Sicherheit im Betrieb
 
-Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter und (falls aktiviert) Gast-Bestellungen erreichbar. Alles andere braucht einen dieser Zugänge:
+Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter, Impressum-Link und Datenschutzseite und (falls aktiviert) Gast-Bestellungen erreichbar. Alles andere braucht einen dieser Zugänge:
 
 | Zugang | Darf | Einrichten |
 | --- | --- | --- |
@@ -184,6 +190,7 @@ Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim A
 #### Tisch-Service (Bezahlen)
 - GET `/api/tables` — verfügbare Tische
 - GET `/api/settings` — öffentliche Feature-Flags, z. B. `{ guestOrderingEnabled }`
+- GET `/api/legal` — Impressum-Link und Angaben der Datenschutzseite, öffentlich: `{ imprintUrl, controller, hosting, retention }`
 - GET `/api/tables/:number/items` — offene Einheiten eines Tisches (qty expandiert)
 - POST `/api/tables/:number/pay-items` — `{ itemIds:["<order_item_id>-<index>", ...] }`
 
@@ -219,6 +226,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - GET `/api/admin/reports/items?date=YYYY-MM-DD` — Verkaufte Artikel (gesamt + bezahlt)
 - GET `/api/admin/reports/timeseries?bucket=<min>` — Umsatzverlauf (Zeitreihe, kumuliert) für die Dashboard-Grafiken
 - GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean }`
+- POST `/api/admin/legal` — Angaben für Impressum und Datenschutz speichern (nur mitgeschickte Felder, Felder wie `/api/legal`)
 - POST `/api/admin/reset` — Kasse auf Null (löscht alle Bestellungen + Bons)
 
 ## 🎨 Design
@@ -231,6 +239,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2025‑11: Docker Compose hinzugefügt; Tischwechsel‑Hinweis bereinigt (statt statisch → kontextuelle Bestätigung)
 - 2026‑02: Kellnernamen auf Bons; Notizoptionen für Artikel; Kategorien-Gruppierung in Menü/Küche; Excel-Import/Export für Produkte; Tisch-Bereichsanlage (z. B. „1-30")
 - 2026‑12: Absicherung für den Produktivbetrieb (Admin-Passwort als Hash, Login-Bremse, geprüfte Bestellungen, Container ohne root); Berichte rechnen mit dem Preis zum Bestellzeitpunkt
+- 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 
 

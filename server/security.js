@@ -170,14 +170,17 @@ class SqliteSessionStore extends session.Store {
 function createAttemptLimiter({ max = 10, windowMs = 5 * 60 * 1000 } = {}) {
   const attempts = new Map();
   let lastCleanup = 0;
+  const cleanup = (now) => {
+    lastCleanup = now;
+    for (const [k, v] of attempts) if (v.resetAt <= now) attempts.delete(k);
+  };
+  // Adressen nicht länger behalten als nötig (steht so in der Datenschutzerklärung)
+  setInterval(() => cleanup(Date.now()), 60 * 1000).unref();
   return {
     // Zählt den Versuch sofort, damit parallele Anfragen nicht vorbeikommen
     take(key) {
       const now = Date.now();
-      if (attempts.size > 1000 && now - lastCleanup > 10000) {
-        lastCleanup = now;
-        for (const [k, v] of attempts) if (v.resetAt <= now) attempts.delete(k);
-      }
+      if (attempts.size > 1000 && now - lastCleanup > 10000) cleanup(now);
       let entry = attempts.get(key);
       if (!entry || entry.resetAt <= now) {
         entry = { count: 0, resetAt: now + windowMs };
