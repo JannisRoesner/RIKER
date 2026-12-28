@@ -16,7 +16,7 @@ const {
 const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
 const security = require('./security');
-const { InputError, MAX_QTY, cleanName, cleanText, parseItems } = require('./orderInput');
+const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems } = require('./orderInput');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.sqlite');
@@ -307,8 +307,21 @@ async function start() {
   if (fs.existsSync(publicDir)) app.use(express.static(publicDir));
 
   // API
-  async function checkAdminPassword(password) {
-    return security.verifyPassword(password, await security.getSetting(db, 'admin_password'));
+  // Prüft Passwort oder PIN. Antwortet bei Überlast selbst und liefert dann null.
+  async function checkSecret(res, secret, settingKey) {
+    try {
+      return await security.queueLogin(async () => {
+        const stored = await security.getSetting(db, settingKey);
+        if (!await security.verifyPassword(secret, stored)) return false;
+        // Während der Prüfung geändert: Der alte Wert gilt nicht mehr
+        return stored === await security.getSetting(db, settingKey);
+      });
+    } catch (err) {
+      if (!(err instanceof security.BusyError)) throw err;
+      res.setHeader('Retry-After', '5');
+      res.status(503).json({ error: 'Gerade zu viele Anmeldungen. Bitte gleich erneut versuchen.' });
+      return null;
+    }
   }
 
   // Bediener und SPOCK2 (PIN) oder Admin (Passwort)
@@ -340,8 +353,9 @@ async function start() {
     const limiter = withPin ? pinIpLimiter : adminLimiter;
     if (rejectTooManyAttempts(req, res, limiter)) return;
     if (withPin && rejectTooManyAttempts(req, res, pinLimiter, 'pin')) return;
-    const stored = await security.getSetting(db, withPin ? 'staff_pin' : 'admin_password');
-    if (!await security.verifyPassword(secret, stored)) {
+    const valid = await checkSecret(res, secret, withPin ? 'staff_pin' : 'admin_password');
+    if (valid === null) return;
+    if (!valid) {
       return res.status(401).json({ error: withPin ? 'Falsche PIN' : 'Falsches Passwort' });
     }
     limiter.reset(security.clientKey(req.ip));
@@ -385,7 +399,9 @@ async function start() {
     }
 
     if (rejectTooManyAttempts(req, res, adminLimiter)) return;
-    if (!await checkAdminPassword(currentPassword)) {
+    const valid = await checkSecret(res, currentPassword, 'admin_password');
+    if (valid === null) return;
+    if (!valid) {
       return res.status(401).json({ error: 'Aktuelles Passwort ist falsch' });
     }
     adminLimiter.reset(security.clientKey(req.ip));
@@ -418,7 +434,7 @@ async function start() {
       if (!guest && !isStaff(req)) return res.status(401).json({ error: 'Nicht angemeldet' });
       if (!rawTableNumber || !Array.isArray(rawItems) || rawItems.length === 0) return res.status(400).json({ error: 'tableNumber and items required' });
       const tableNumber = cleanText(rawTableNumber);
-      const items = parseItems(rawItems);
+      const items = parseItems(rawItems, isStaff(req) ? MAX_QTY : MAX_GUEST_QTY);
 
       // Guest self-ordering: only allowed when feature is enabled
       let isGuest = 0;

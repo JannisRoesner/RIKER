@@ -159,7 +159,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 #### Menü & Bestellungen
 - GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel)
 - POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`
-  - `qty` ganzzahlig von 1 bis 999, höchstens 100 Positionen, Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
+  - `qty` ganzzahlig, höchstens 100 Positionen und 999 Stück pro Bestellung (Gäste: 50 Stück), Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
   - Gast-Bestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Gäste-Bestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
@@ -193,7 +193,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - POST `/api/auth/logout` — Sitzung beenden
 - GET `/api/auth/status` — `{ authenticated, staff, pinSet }` (`authenticated` = Admin)
 - POST `/api/auth/change-password` — `{ currentPassword, newPassword }` Passwort ändern (mindestens 12 Zeichen, meldet andere Geräte ab)
-- Nach 10 Fehlversuchen in 5 Minuten antwortet der Login für diese Adresse mit 429
+- Nach 10 Fehlversuchen in 5 Minuten antwortet der Login für diese Adresse mit 429, bei sehr vielen gleichzeitigen Anmeldungen mit 503
 
 #### Admin PIN
 - POST `/api/admin/pin` — `{ pin }` setzt die PIN und meldet alle anderen Geräte ab

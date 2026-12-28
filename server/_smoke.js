@@ -160,6 +160,8 @@ async function main() {
       r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty }] });
       check(`order with qty ${qty} rejected (400)`, r.status === 400, `status=${r.status}`);
     }
+    r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 999 }, { id: firstItem.id, qty: 1 }] });
+    check('order with more than 999 pieces rejected (400)', r.status === 400);
     r = await postOrder({ tableNumber: 'gibt-es-nicht', items: [{ id: firstItem.id, qty: 1 }] });
     check('order for unknown table rejected (400)', r.status === 400, `status=${r.status}`);
     r = await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1 }, { id: 99999999, qty: 1 }] });
