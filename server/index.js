@@ -17,7 +17,7 @@ const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
 const security = require('./security');
 const { getLegal, saveLegal } = require('./legal');
-const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems } = require('./orderInput');
+const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems, splitOptions } = require('./orderInput');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.sqlite');
@@ -439,7 +439,7 @@ async function start() {
     const cats = {};
     items.forEach(it => {
       if (!cats[it.category_id]) cats[it.category_id] = { id: it.category_id, name: it.category, items: [] };
-      const noteOptions = it.note_options ? it.note_options.split(',').map(s => s.trim()).filter(Boolean) : [];
+      const noteOptions = splitOptions(it.note_options);
       cats[it.category_id].items.push({ id: it.id, name: it.name, price: it.price, available: !!it.available, noteOptions, color: it.color || null });
     });
     res.json(Object.values(cats));
@@ -482,11 +482,17 @@ async function start() {
         // niemand direkt, für sie gilt daher nur die Einstellung für alle.
         const autoPaid = await security.getSetting(tx, 'auto_paid_all') === '1' || (!isGuest && table.auto_paid === 1);
 
+        const optionRequired = await security.getSetting(tx, 'option_required') === '1';
+
         // calculate total from items referencing menu price
         let sum = 0;
         for (const it of items) {
-          const row = await tx.get('SELECT name, price FROM items WHERE id = ?', it.id);
+          const row = await tx.get('SELECT name, price, note_options FROM items WHERE id = ?', it.id);
           if (!row) throw new InputError('Ein Artikel ist nicht mehr verfügbar. Bitte die Seite neu laden.');
+          const options = optionRequired ? splitOptions(row.note_options) : [];
+          if (options.length && !splitOptions(it.notes).some(n => options.includes(n))) {
+            throw new InputError(`Bitte bei „${row.name}“ eine Option auswählen: ${options.join(', ')}`);
+          }
           it.name = row.name;
           it.price = row.price;
           sum += row.price * it.qty;
@@ -667,8 +673,10 @@ async function start() {
   // Public settings (feature flags visible to clients)
   app.get('/api/settings', async (req, res) => {
     try {
-      const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
-      res.json({ guestOrderingEnabled: row ? row.value === '1' : false });
+      res.json({
+        guestOrderingEnabled: await security.getSetting(db, 'guest_ordering_enabled') === '1',
+        optionRequired: await security.getSetting(db, 'option_required') === '1'
+      });
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -1246,7 +1254,8 @@ async function start() {
     return {
       guestOrderingEnabled: await security.getSetting(db, 'guest_ordering_enabled') === '1',
       tableNamesPosition: await tableNamesPosition(),
-      autoPaidAll: await security.getSetting(db, 'auto_paid_all') === '1'
+      autoPaidAll: await security.getSetting(db, 'auto_paid_all') === '1',
+      optionRequired: await security.getSetting(db, 'option_required') === '1'
     };
   }
 
@@ -1260,12 +1269,15 @@ async function start() {
 
   app.post('/api/admin/settings', async (req, res) => {
     try {
-      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll } = req.body || {};
+      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll, optionRequired } = req.body || {};
       if (namesPosition !== undefined && namesPosition !== 'before' && namesPosition !== 'after') {
         return res.status(400).json({ error: 'tableNamesPosition muss before oder after sein' });
       }
       if (autoPaidAll !== undefined && typeof autoPaidAll !== 'boolean') {
         return res.status(400).json({ error: 'autoPaidAll muss true oder false sein' });
+      }
+      if (optionRequired !== undefined && typeof optionRequired !== 'boolean') {
+        return res.status(400).json({ error: 'optionRequired muss true oder false sein' });
       }
       if (typeof guestOrderingEnabled === 'boolean') {
         await db.run(
@@ -1274,6 +1286,7 @@ async function start() {
         );
       }
       if (autoPaidAll !== undefined) await security.setSetting(db, 'auto_paid_all', autoPaidAll ? '1' : '0');
+      if (optionRequired !== undefined) await security.setSetting(db, 'option_required', optionRequired ? '1' : '0');
       if (namesPosition) await security.setSetting(db, 'table_names_position', namesPosition);
       res.json(await adminSettings());
     } catch (err) {

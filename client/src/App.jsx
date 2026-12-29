@@ -257,7 +257,8 @@ function StaffApp() {
   const [table, setTable] = useState('')
   const [menu, setMenu] = useState([])
   const [cart, setCart] = useState([])
-  const [editingItem, setEditingItem] = useState(null) // {index, notes} or {newItem, notes} for editing notes
+  const [editingItem, setEditingItem] = useState(null) // {index} or {newItem} for editing notes
+  const [optionRequired, setOptionRequired] = useState(false)
   const [view, setView] = useState('order')
   const [tables, setTables] = useState([])
   const [navOpen, setNavOpen] = useState(false)
@@ -276,7 +277,6 @@ function StaffApp() {
       setShowWaiterModal(true)
     }
 
-    fetch('api/menu').then(r => r.json()).then(setMenu)
     fetch('api/auth/status').then(r => r.json()).then(applyLogin).catch(() => setStaffAuthenticated(false))
 
     const onExpired = () => { setAdminAuthenticated(false); setStaffAuthenticated(false) }
@@ -289,6 +289,16 @@ function StaffApp() {
     if (!staffAuthenticated || view !== 'order') return
     staffFetch('api/tables').then(r => r.ok ? r.json() : Promise.reject()).then(setTables).catch(() => {})
   }, [staffAuthenticated, view])
+
+  // Bei jedem neuen Tisch, damit auch dauerhaft offene Geräte Änderungen mitbekommen
+  useEffect(() => {
+    if (staffAuthenticated && view === 'order') loadMenu()
+  }, [staffAuthenticated, view, table])
+
+  function loadMenu() {
+    fetch('api/menu').then(r => r.ok ? r.json() : Promise.reject()).then(setMenu).catch(() => {})
+    fetch('api/settings').then(r => r.ok ? r.json() : Promise.reject()).then(d => setOptionRequired(!!d.optionRequired)).catch(() => {})
+  }
 
   function applyLogin(status) {
     setAdminAuthenticated(!!status.authenticated)
@@ -341,7 +351,7 @@ function StaffApp() {
     // If item has note options, open the modal first before adding to cart
     if (menuItem.noteOptions && menuItem.noteOptions.length > 0) {
       const newItem = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions }
-      setEditingItem({ newItem, notes: '' })
+      setEditingItem({ newItem })
       return
     }
     
@@ -359,15 +369,15 @@ function StaffApp() {
   }
 
   function startEditNotes(idx) {
-    setEditingItem({ index: idx, notes: cart[idx].notes || '' })
+    setEditingItem({ index: idx })
   }
 
-  function saveNotes() {
+  function saveNotes(notes) {
     if (editingItem === null) return
     
     // If editing a new item (not yet in cart), add it now with the notes
     if (editingItem.newItem) {
-      const itemWithNotes = { ...editingItem.newItem, notes: editingItem.notes }
+      const itemWithNotes = { ...editingItem.newItem, notes }
       setCart(c => {
         const idx = c.findIndex(it => it.id === itemWithNotes.id && (it.notes||'') === (itemWithNotes.notes||''))
         if (idx >= 0) {
@@ -377,7 +387,7 @@ function StaffApp() {
       })
     } else {
       // Editing existing cart item
-      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes: editingItem.notes } : it))
+      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes } : it))
     }
     setEditingItem(null)
   }
@@ -404,7 +414,7 @@ function StaffApp() {
     const body = { tableNumber: table, items: grouped, waiter }
     const res = await staffFetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) { alert(data.error || 'Bestellung fehlgeschlagen'); return }
+    if (!res.ok) { loadMenu(); alert(data.error || 'Bestellung fehlgeschlagen'); return }
     alert('Bestellung gesendet — Nr. ' + data.id + '\nSumme: ' + data.total.toFixed(2) + '€' + (data.paid ? '\n\nAutomatisch als bezahlt markiert. Bitte jetzt kassieren!' : ''))
     setCart([])
     // Nach dem Abschicken Tisch automatisch leeren
@@ -485,7 +495,7 @@ function StaffApp() {
         {view === 'kitchen' && <Kitchen />}
         {view === 'service' && <Service />}
         {view === 'admin' && (adminAuthenticated
-          ? <Admin onRefreshMenu={() => fetch('api/menu').then(r=>r.json()).then(setMenu)} onLogout={logout} />
+          ? <Admin onRefreshMenu={loadMenu} onLogout={logout} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}
         <LegalLinks />
       </main>
@@ -497,8 +507,8 @@ function StaffApp() {
       {editingItem && (
         <EditNotesModal
           item={editingItem.newItem ? editingItem.newItem : cart[editingItem.index]}
-          notes={editingItem.notes}
-          onNotesChange={(notes) => setEditingItem({ ...editingItem, notes })}
+          menu={menu}
+          optionRequired={optionRequired}
           onCancel={() => setEditingItem(null)}
           onSave={saveNotes}
         />
@@ -507,41 +517,46 @@ function StaffApp() {
   )
 }
 
-function EditNotesModal({ item, notes, onNotesChange, onCancel, onSave }) {
-  if (!item) {
-    console.error('EditNotesModal: item is undefined!')
-    return null
-  }
-  
-  const noteOptions = item.noteOptions || [];
-  
+// Optionen und Notizen stehen in der Bestellung gemeinsam als Text, z. B. „Ketchup, extra scharf“
+function splitNotes(text) {
+  return (text || '').split(',').map(s => s.trim()).filter(Boolean)
+}
+
+function EditNotesModal({ item, menu, optionRequired, onCancel, onSave }) {
+  // Aus dem aktuellen Menü, falls sich die Optionen seit dem Antippen geändert haben
+  const current = menu.flatMap(c => c.items).find(it => it.id === item.id)
+  const noteOptions = current?.noteOptions || item.noteOptions || []
+  const [selected, setSelected] = useState(() => splitNotes(item.notes).filter(n => noteOptions.includes(n)))
+  const [text, setText] = useState(() => splitNotes(item.notes).filter(n => !noteOptions.includes(n)).join(', '))
+  const [error, setError] = useState('')
+  const required = optionRequired && noteOptions.length > 0
+
   function toggleOption(option) {
-    const current = notes.split(',').map(s => s.trim()).filter(Boolean);
-    const idx = current.indexOf(option);
-    if (idx >= 0) {
-      // Remove it
-      current.splice(idx, 1);
-    } else {
-      // Add it
-      current.push(option);
-    }
-    onNotesChange(current.join(', '));
+    setSelected(s => s.includes(option) ? s.filter(o => o !== option) : [...s, option])
+    setError('')
   }
-  
-  const selectedOptions = notes.split(',').map(s => s.trim()).filter(Boolean);
-  
+
+  function save() {
+    if (required && !selected.some(o => noteOptions.includes(o))) {
+      setError('Bitte hier zuerst eine Option auswählen.')
+      return
+    }
+    onSave([...selected, text.trim()].filter(Boolean).join(', '))
+  }
+
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>Sonderwünsche für {item.name}</h3>
+        <h3>{noteOptions.length > 0 ? 'Auswahl' : 'Sonderwünsche'} für {item.name}</h3>
         {noteOptions.length > 0 && (
           <div style={{marginBottom: 16}}>
-            <label style={{display:'block', marginBottom: 8}}>Optionen wählen</label>
-            <div style={{display:'flex', flexWrap:'wrap', gap:8}}>
+            <div id="note-options-label" style={{marginBottom: 8}}>Optionen wählen{required && ' (Pflicht)'}</div>
+            <div className={`note-options ${error ? 'invalid' : ''}`} role="group" aria-labelledby="note-options-label">
               {noteOptions.map(opt => (
                 <button
                   key={opt}
-                  className={`btn ${selectedOptions.includes(opt) ? 'btn-primary' : 'btn-ghost'}`}
+                  className={`btn ${selected.includes(opt) ? 'btn-primary' : 'btn-ghost'}`}
+                  aria-pressed={selected.includes(opt)}
                   onClick={() => toggleOption(opt)}
                   type="button"
                 >
@@ -549,18 +564,20 @@ function EditNotesModal({ item, notes, onNotesChange, onCancel, onSave }) {
                 </button>
               ))}
             </div>
+            {error && <p className="form-error" role="alert">{error}</p>}
           </div>
         )}
         <div>
-          <label>Zusätzliche Notizen</label>
-          <textarea 
-            value={notes} 
-            onChange={e => onNotesChange(e.target.value)} 
+          <label htmlFor="extra-notes">Zusätzliche Notizen (freiwillig)</label>
+          <textarea
+            id="extra-notes"
+            value={text}
+            onChange={e => setText(e.target.value)}
             placeholder="z.B. ohne Zwiebeln, extra scharf, ohne Eis..."
           />
         </div>
         <div className="actions">
-          <button className="btn btn-primary" onClick={onSave}>Speichern</button>
+          <button className="btn btn-primary" onClick={save}>Speichern</button>
           <button className="btn btn-ghost" onClick={onCancel}>Abbrechen</button>
         </div>
       </div>
@@ -725,18 +742,25 @@ function GuestOrder({ tableNumber }) {
   const [name, setName] = useState('')
   const [cart, setCart] = useState([])
   const [editingItem, setEditingItem] = useState(null)
+  const [optionRequired, setOptionRequired] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState(null)
 
   useEffect(() => {
-    fetch('/api/settings').then(r => r.json()).then(d => setEnabled(!!d.guestOrderingEnabled)).catch(() => setEnabled(false))
-    fetch('/api/menu').then(r => r.json()).then(setMenu).catch(() => setMenu([]))
+    load().catch(() => setEnabled(false))
   }, [])
+
+  async function load() {
+    const [settings, newMenu] = await Promise.all(['/api/settings', '/api/menu'].map(url => fetch(url).then(r => r.ok ? r.json() : Promise.reject())))
+    setMenu(newMenu)
+    setOptionRequired(!!settings.optionRequired)
+    setEnabled(!!settings.guestOrderingEnabled)
+  }
 
   function addItem(menuItem) {
     if (menuItem.noteOptions && menuItem.noteOptions.length > 0) {
       const item = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions }
-      setEditingItem({ newItem: item, notes: '' })
+      setEditingItem({ newItem: item })
       return
     }
     setCart(c => {
@@ -747,19 +771,19 @@ function GuestOrder({ tableNumber }) {
   }
 
   function removeItem(idx) { setCart(c => c.filter((_, i) => i !== idx)) }
-  function startEditNotes(idx) { setEditingItem({ index: idx, notes: cart[idx].notes || '' }) }
+  function startEditNotes(idx) { setEditingItem({ index: idx }) }
 
-  function saveNotes() {
+  function saveNotes(notes) {
     if (editingItem === null) return
     if (editingItem.newItem) {
-      const itemWithNotes = { ...editingItem.newItem, notes: editingItem.notes }
+      const itemWithNotes = { ...editingItem.newItem, notes }
       setCart(c => {
         const idx = c.findIndex(it => it.id === itemWithNotes.id && (it.notes || '') === (itemWithNotes.notes || ''))
         if (idx >= 0) return c.map((it, i) => i === idx ? { ...it, qty: it.qty + 1 } : it)
         return [...c, itemWithNotes]
       })
     } else {
-      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes: editingItem.notes } : it))
+      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes } : it))
     }
     setEditingItem(null)
   }
@@ -780,7 +804,7 @@ function GuestOrder({ tableNumber }) {
         body: JSON.stringify({ tableNumber, items: grouped, guest: true, customerName: name.trim() })
       })
       const data = await res.json()
-      if (!res.ok) { alert(data.error || 'Bestellung fehlgeschlagen'); return }
+      if (!res.ok) { load().catch(() => {}); alert(data.error || 'Bestellung fehlgeschlagen'); return }
       setDone({ id: data.id, total: data.total })
       setCart([])
     } catch {
@@ -871,8 +895,8 @@ function GuestOrder({ tableNumber }) {
       {editingItem && (
         <EditNotesModal
           item={editingItem.newItem ? editingItem.newItem : cart[editingItem.index]}
-          notes={editingItem.notes}
-          onNotesChange={(notes) => setEditingItem({ ...editingItem, notes })}
+          menu={menu}
+          optionRequired={optionRequired}
           onCancel={() => setEditingItem(null)}
           onSave={saveNotes}
         />

@@ -137,9 +137,46 @@ function ProductsSection({ onRefreshMenu }) {
         ))}
       </div>
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
+      {items && tab === 'items' && <OptionRequiredSwitch />}
       {items && tab === 'items' && <ItemList items={items} categories={categories} onChanged={changed} />}
       {items && tab === 'categories' && <CategoryList items={items} categories={categories} onChanged={changed} />}
       {tab === 'files' && <ProductFiles onChanged={changed} />}
+    </div>
+  )
+}
+
+function OptionRequiredSwitch() {
+  const [required, setRequired] = useState(null) // null = noch nicht geladen
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    send('api/admin/settings', 'GET').then(s => setRequired(s.optionRequired)).catch(() => setError('Einstellung konnte nicht geladen werden. Bitte die Seite neu laden.'))
+  }, [])
+
+  async function toggle(next) {
+    setBusy(true)
+    setError('')
+    try {
+      setRequired((await send('api/admin/settings', 'POST', { optionRequired: next })).optionRequired)
+    } catch {
+      setError('Einstellung konnte nicht gespeichert werden.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="option-required">
+      <label className="switch-row">
+        <span className="switch">
+          <input type="checkbox" checked={!!required} disabled={required === null || busy} onChange={e => toggle(e.target.checked)} />
+          <span className="slider" />
+        </span>
+        <span>Auswahl einer Option ist Pflicht</span>
+      </label>
+      <p className="muted hint">Gilt für alle Produkte mit Optionen. Soll auch „nichts davon“ möglich sein, lege beim Produkt eine Option wie „ohne“ an. Notizen bleiben freiwillig.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
     </div>
   )
 }
