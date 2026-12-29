@@ -130,9 +130,9 @@ async function main() {
   const exBuf = Buffer.from(await r.arrayBuffer());
   check('GET export-products valid xlsx', r.status === 200 && exBuf.slice(0, 2).toString() === 'PK', `bytes=${exBuf.length}`);
 
-  async function importBuffer(buf) {
+  async function importBuffer(buf, name = 'roundtrip.xlsx') {
     const fd = new FormData();
-    fd.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'roundtrip.xlsx');
+    fd.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
     const rr = await fetch(base + '/api/admin/import-products', { method: 'POST', headers: { Cookie: cookie }, body: fd });
     return { status: rr.status, body: await rr.json() };
   }
@@ -285,6 +285,48 @@ async function main() {
       await db.run('DELETE FROM orders WHERE id = ?', id);
     }
     await fetch(base + `/api/admin/items/${optItem}`, { method: 'DELETE' });
+
+    // --- Eigene Preise je Auswahl ---
+    const saveBun = (path, method, body) => fetch(base + '/api/admin/items' + path, { method, headers: auth, body: JSON.stringify({ name: 'Smoke Brötchen', price: 3, available: 1, category_id: menu[0].id, note_options: 'Käse, Lachs', ...body }) });
+    check('invalid option price rejected (400)', (await saveBun('', 'POST', { option_prices: { Lachs: -1 } })).status === 400 && (await saveBun('', 'POST', { option_prices: { Lachs: '4,50' } })).status === 400);
+    const bun = (await (await saveBun('', 'POST', { option_prices: { Lachs: 4.5, Weg: 9 } })).json()).id;
+    const menuBun = async () => (await (await anon(base + '/api/menu')).json()).flatMap(c => c.items).find(i => i.id === bun);
+    check('menu lists variant prices', JSON.stringify((await menuBun()).variants) === '[{"name":"Käse","price":3},{"name":"Lachs","price":4.5}]');
+    const orderBun = (items, extra) => postOrder({ tableNumber: firstTable.number, items: items.map(i => ({ id: bun, qty: 1, ...i })), ...extra });
+    check('priced item without variant rejected (400)', (await orderBun([{ notes: 'Lachs' }])).status === 400);
+    check('unknown variant rejected (400)', (await orderBun([{ variant: 'Wurst' }])).status === 400);
+    check('variant for item without own prices rejected (400)', (await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1, variant: 'Lachs' }] })).status === 400);
+    r = await orderBun([{ variant: 'Lachs', notes: 'ohne Zwiebeln', price: 0.01 }, { variant: 'Käse', qty: 3 }]);
+    const bunOrder = await r.json();
+    check('order total uses variant prices', r.status === 200 && bunOrder.total === 13.5, `total=${bunOrder.total}`);
+    const bunFeed = (await (await fetch(base + '/api/orders?status=open')).json()).find(x => x.id === bunOrder.id);
+    const lineOf = (name) => bunFeed.items.find(i => i.name === name);
+    check('SPOCK2 feed names variants', bunFeed.items.length === 2 && lineOf('Smoke Brötchen Lachs')?.price === 4.5 && lineOf('Smoke Brötchen Lachs').notes === 'ohne Zwiebeln' && lineOf('Smoke Brötchen Käse')?.qty === 3 && !lineOf('Smoke Brötchen Käse').notes);
+    const openBuns = async () => (await (await fetch(base + `/api/tables/${encodeURIComponent(firstTable.number)}/items`)).json()).filter(i => i.order_id === bunOrder.id).map(i => `${i.name} ${i.price}`).sort().join();
+    check('payment lists each variant with its price', await openBuns() === 'Smoke Brötchen Käse 3,Smoke Brötchen Käse 3,Smoke Brötchen Käse 3,Smoke Brötchen Lachs 4.5', await openBuns());
+    await fetch(base + `/api/tables/${encodeURIComponent(firstTable.number)}/pay-items`, { method: 'POST', headers: json, body: JSON.stringify({ itemIds: [`${lineOf('Smoke Brötchen Käse').id}-0`] }) });
+    check('partial payment keeps the variant', (await db.all('SELECT variant, qty, paid FROM order_items WHERE order_id = ? ORDER BY variant, paid', bunOrder.id)).map(x => `${x.variant}${x.qty}${x.paid}`).join() === 'Käse20,Käse11,Lachs10');
+    const sold = (await (await fetch(base + '/api/admin/reports/items')).json()).filter(i => i.item_id === bun).map(i => `${i.name} ${i.soldQty}`).sort().join();
+    check('report counts variants separately', sold === 'Smoke Brötchen Käse 3,Smoke Brötchen Lachs 1', sold);
+    r = await fetch(base + '/api/admin/export-report');
+    check('PDF report with variants', r.status === 200);
+    check('pricelist with variants', (await fetch(base + '/api/admin/export-pricelist')).status === 200);
+    const csv = (options) => importBuffer(Buffer.from(`Produktname,Kategorie,Preis,Optionen\nSmoke Brötchen,"${menu[0].name}",3,"${options}"`), 'smoke.csv');
+    const bunOptions = async () => { const i = (await (await fetch(base + '/api/admin/items')).json()).find(x => x.id === bun); return JSON.stringify([i.note_options, i.option_prices]); };
+    const optionsBefore = await bunOptions();
+    await importBuffer(Buffer.from(await (await fetch(base + '/api/admin/export-products?mode=current')).arrayBuffer()));
+    check('Excel round trip keeps option prices', await bunOptions() === optionsBefore, await bunOptions());
+    await csv('Käse, Lachs=4,75, Schinken = 3,5 €');
+    check('import reads option prices with comma', await bunOptions() === '["Käse, Lachs, Schinken",{"Lachs":4.75,"Schinken":3.5}]', await bunOptions());
+    check('import reports a broken option price', (await csv('Käse, Lachs=teuer')).body.errors.length === 1 && (await bunOptions()).includes('4.75'));
+    await saveBun(`/${bun}`, 'PUT', {});
+    check('prices stay when an old admin page saves', (await menuBun()).variants.some(v => v.price === 4.75));
+    await saveBun(`/${bun}`, 'PUT', { option_prices: {} });
+    check('without own prices the options are notes again', (await menuBun()).variants.length === 0 && (await menuBun()).noteOptions.length === 2);
+    check('earlier order keeps name and price', (await (await fetch(base + '/api/orders?status=open')).json()).find(x => x.id === bunOrder.id).items.some(i => i.name === 'Smoke Brötchen Lachs' && i.price === 4.5));
+    await db.run('DELETE FROM order_items WHERE order_id = ?', bunOrder.id);
+    await db.run('DELETE FROM orders WHERE id = ?', bunOrder.id);
+    await fetch(base + `/api/admin/items/${bun}`, { method: 'DELETE' });
 
     // --- Angebotslisten ---
     const offerApi = async (path, method = 'GET', body) => {

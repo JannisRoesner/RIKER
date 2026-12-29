@@ -18,6 +18,8 @@ const { buildSettlementSlip } = require('./settlementSlip');
 const security = require('./security');
 const { getLegal, saveLegal } = require('./legal');
 const offerLists = require('./offerLists');
+const itemChoices = require('./itemChoices');
+const { ORDERED_NAME_SQL } = itemChoices;
 const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems, splitOptions } = require('./orderInput');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
@@ -160,6 +162,10 @@ async function start() {
       await db.run('ALTER TABLE items ADD COLUMN note_options TEXT');
       console.log('Migration: added note_options column to items');
     }
+    if (!cols.find(c => c.name === 'option_prices')) {
+      await db.run('ALTER TABLE items ADD COLUMN option_prices TEXT');
+      console.log('Migration: added option_prices column to items');
+    }
   } catch (err) {
     console.warn('Migration check failed:', err.message || err);
   }
@@ -236,6 +242,10 @@ async function start() {
   if (!orderItemCols.find(c => c.name === 'unit_price')) {
     await db.run('ALTER TABLE order_items ADD COLUMN unit_price REAL');
     console.log('Migration: added unit_price column to order_items');
+  }
+  if (!orderItemCols.find(c => c.name === 'variant')) {
+    await db.run('ALTER TABLE order_items ADD COLUMN variant TEXT');
+    console.log('Migration: added variant column to order_items');
   }
 
   // Eigene Verbindung für Transaktionen: Auf der gemeinsamen Verbindung würden
@@ -436,7 +446,7 @@ async function start() {
 
   app.get('/api/menu', async (req, res) => {
     const list = await offerLists.activeOfferList(db);
-    const items = await db.all(`SELECT i.id, i.name, i.price, i.available, i.note_options, i.color, c.id as category_id, c.name as category
+    const items = await db.all(`SELECT i.id, i.name, i.price, i.available, i.note_options, i.option_prices, i.color, c.id as category_id, c.name as category
       FROM items i JOIN categories c ON i.category_id = c.id
       WHERE ${offerLists.OFFERED_SQL}
       ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, list ? list.id : null);
@@ -445,7 +455,7 @@ async function start() {
     items.forEach(it => {
       if (!cats[it.category_id]) cats[it.category_id] = { id: it.category_id, name: it.category, items: [] };
       const noteOptions = splitOptions(it.note_options);
-      cats[it.category_id].items.push({ id: it.id, name: it.name, price: it.price, available: !!it.available, noteOptions, color: it.color || null });
+      cats[it.category_id].items.push({ id: it.id, name: it.name, price: it.price, available: !!it.available, noteOptions, variants: itemChoices.itemVariants(it), color: it.color || null });
     });
     res.json(Object.values(cats));
   });
@@ -494,22 +504,17 @@ async function start() {
         // calculate total from items referencing menu price
         let sum = 0;
         for (const it of items) {
-          const row = await tx.get(`SELECT name, price, note_options, ${offerLists.OFFERED_SQL} AS offered FROM items i WHERE id = ?`, [offerList ? offerList.id : null, it.id]);
+          const row = await tx.get(`SELECT name, price, note_options, option_prices, ${offerLists.OFFERED_SQL} AS offered FROM items i WHERE id = ?`, [offerList ? offerList.id : null, it.id]);
           if (!row) throw new InputError('Ein Artikel ist nicht mehr verfügbar. Bitte die Seite neu laden.');
           // Kasse oder Gast hatte die Karte noch von vor dem Umschalten offen
           if (!row.offered) throw new InputError(`„${row.name}“ wird gerade nicht angeboten. Bitte aus der Bestellung entfernen.`);
-          const options = optionRequired ? splitOptions(row.note_options) : [];
-          if (options.length && !splitOptions(it.notes).some(n => options.includes(n))) {
-            throw new InputError(`Bitte bei „${row.name}“ eine Option auswählen: ${options.join(', ')}`);
-          }
-          it.name = row.name;
-          it.price = row.price;
-          sum += row.price * it.qty;
+          Object.assign(it, itemChoices.resolveChoice(row, it.variant, it.notes, optionRequired));
+          sum += it.price * it.qty;
         }
 
         const result = await tx.run('INSERT INTO orders (table_number, waiter, total, status, created_at, is_guest, customer_name) VALUES (?,?,?,?,datetime(\'now\'),?,?)', [tableNumber, resolvedWaiter, sum, 'open', isGuest, resolvedCustomerName]);
         for (const it of items) {
-          await tx.run('INSERT INTO order_items (order_id, item_id, qty, notes, unit_price, paid) VALUES (?,?,?,?,?,?)', [result.lastID, it.id, it.qty, it.notes, it.price, autoPaid ? 1 : 0]);
+          await tx.run('INSERT INTO order_items (order_id, item_id, qty, notes, variant, unit_price, paid) VALUES (?,?,?,?,?,?,?)', [result.lastID, it.id, it.qty, it.notes, it.variant, it.price, autoPaid ? 1 : 0]);
         }
         return { orderId: result.lastID, total: sum, paid: autoPaid };
       });
@@ -657,7 +662,7 @@ async function start() {
     else rows = await db.all('SELECT * FROM orders ORDER BY created_at DESC');
     // attach items with category info
     for (const o of rows) {
-      o.items = await db.all(`SELECT oi.*, i.name, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
+      o.items = await db.all(`SELECT oi.*, ${ORDERED_NAME_SQL} as name, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
     }
     res.json(rows);
   });
@@ -777,22 +782,24 @@ async function start() {
       FROM items i LEFT JOIN categories c ON i.category_id = c.id
       ORDER BY (c.name IS NULL) ASC, c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC, i.id ASC
     `);
-    res.json(rows);
+    res.json(rows.map(row => ({ ...row, option_prices: Object.fromEntries(itemChoices.readPrices(row)), variants: itemChoices.itemVariants(row) })));
   });
 
   app.post('/api/admin/items', async (req, res) => {
-    const { category_id, name, price, available, note_options, color, hiddenInLists } = req.body;
+    const { category_id, name, price, available, note_options, option_prices, color, hiddenInLists } = req.body;
     if (!name) return res.status(400).json({ error: 'name required' });
     await answer(res, () => withTransaction(async (tx) => {
-      const result = await tx.run('INSERT INTO items (category_id, name, price, available, note_options, color) VALUES (?,?,?,?,?,?)', [category_id||null, name, price||0, available?1:0, note_options||null, color||null]);
+      const result = await tx.run('INSERT INTO items (category_id, name, price, available, note_options, option_prices, color) VALUES (?,?,?,?,?,?,?)', [category_id||null, name, price||0, available?1:0, note_options||null, itemChoices.pricesToDb(note_options, option_prices || {}), color||null]);
       await offerLists.setItemHidden(tx, result.lastID, hiddenInLists);
       return { id: result.lastID };
     }));
   });
 
   app.put('/api/admin/items/:id', async (req, res) => {
-    const id = req.params.id; const { category_id, name, price, available, note_options, color, hiddenInLists } = req.body;
+    const id = req.params.id; const { category_id, name, price, available, note_options, option_prices, color, hiddenInLists } = req.body;
     await answer(res, () => withTransaction(async (tx) => {
+      // Ohne option_prices, z. B. aus einem noch offenen alten Admin-Bereich, bleiben die eigenen Preise
+      if (option_prices !== undefined) await tx.run('UPDATE items SET option_prices = ? WHERE id = ?', [itemChoices.pricesToDb(note_options, option_prices), id]);
       await tx.run('UPDATE items SET category_id = ?, name = ?, price = ?, available = ?, note_options = ?, color = ? WHERE id = ?', [category_id||null, name, price||0, available?1:0, note_options||null, color||null, id]);
       await offerLists.setItemHidden(tx, id, hiddenInLists);
       return { ok: true };
@@ -1030,7 +1037,7 @@ async function start() {
     try {
       const rows = await db.all(
         `SELECT oi.id as id, oi.order_id, oi.qty, oi.notes, COALESCE(oi.paid,0) as paid,
-                i.name, COALESCE(oi.unit_price, i.price) as price,
+                ${ORDERED_NAME_SQL} as name, COALESCE(oi.unit_price, i.price) as price,
                 o.table_number
          FROM order_items oi
          JOIN items i ON oi.item_id = i.id
@@ -1088,7 +1095,7 @@ async function start() {
         // Validate these still unpaid order_items belong to the table
         const placeholders = orderItemIds.map(() => '?').join(',');
         const valid = await tx.all(
-          `SELECT oi.id, oi.order_id, oi.item_id, oi.qty, oi.notes, oi.unit_price FROM order_items oi
+          `SELECT oi.id, oi.order_id, oi.item_id, oi.qty, oi.notes, oi.variant, oi.unit_price FROM order_items oi
            JOIN orders o ON oi.order_id = o.id
            WHERE o.table_number = ? AND COALESCE(oi.paid,0) = 0 AND oi.id IN (${placeholders})`,
           [tableNumber, ...orderItemIds]
@@ -1108,8 +1115,8 @@ async function start() {
             // Partial payment: split the row
             // 1. Create new paid row with selectedCount
             await tx.run(
-              'INSERT INTO order_items (order_id, item_id, qty, notes, unit_price, paid) VALUES (?, ?, ?, ?, ?, 1)',
-              [row.order_id, row.item_id, selectedCount, row.notes, row.unit_price]
+              'INSERT INTO order_items (order_id, item_id, qty, notes, variant, unit_price, paid) VALUES (?, ?, ?, ?, ?, ?, 1)',
+              [row.order_id, row.item_id, selectedCount, row.notes, row.variant, row.unit_price]
             );
             // 2. Update original row to remaining unpaid qty
             const remaining = row.qty - selectedCount;
@@ -1218,7 +1225,7 @@ async function start() {
       const date = (req.query.date || '').trim();
       let query, params;
       if (date) {
-        query = `SELECT i.id as item_id, i.name,
+        query = `SELECT i.id as item_id, ${ORDERED_NAME_SQL} as name,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
@@ -1226,18 +1233,18 @@ async function start() {
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
          WHERE DATE(o.created_at) = DATE(?)
-         GROUP BY i.id, i.name
+         GROUP BY i.id, i.name, oi.variant
          ORDER BY soldQty DESC`;
         params = [date];
       } else {
-        query = `SELECT i.id as item_id, i.name,
+        query = `SELECT i.id as item_id, ${ORDERED_NAME_SQL} as name,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
          FROM order_items oi
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
-         GROUP BY i.id, i.name
+         GROUP BY i.id, i.name, oi.variant
          ORDER BY soldQty DESC`;
         params = [];
       }
@@ -1391,7 +1398,7 @@ async function start() {
           FROM items i LEFT JOIN categories c ON i.category_id = c.id
           ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC
         `);
-        dataRows = items.map(item => [item.name, item.category || '', item.price, item.note_options || '']);
+        dataRows = items.map(item => [item.name, item.category || '', item.price, itemChoices.choicesToText(item)]);
       } else {
         dataRows = [
           ['A-Sauer', 'Getränke', 3.00, ''],
@@ -1402,7 +1409,7 @@ async function start() {
           ['Rotwein (Flasche)', 'Getränke', 15.00, ''],
           ['Rotwein (glas)', 'Getränke', 4.50, ''],
           ['Brezelchen', 'Speisen', 3.00, ''],
-          ['Brötchen', 'Speisen', 3.00, 'Mett, Salami, Schinken, Käse'],
+          ['Brötchen', 'Speisen', 3.00, 'Mett, Salami, Käse, Lachs=4.50'],
           ['Fleischwurst', 'Speisen', 4.00, 'Ketchup,Senf'],
           ['Pommes', 'Speisen', 3.00, 'Ketchup,Mayo'],
           ['Rindsowurst', 'Speisen', 4.00, 'Ketchup,Senf']
@@ -1473,7 +1480,7 @@ async function start() {
         db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id`),
         db.all(`SELECT * FROM orders ORDER BY created_at DESC`),
-        db.all(`SELECT i.id as item_id, i.name, c.name as category,
+        db.all(`SELECT i.id as item_id, ${ORDERED_NAME_SQL} as name, c.name as category,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
                 COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)),0) as revenueAll,
@@ -1482,7 +1489,7 @@ async function start() {
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
          LEFT JOIN categories c ON i.category_id = c.id
-         GROUP BY i.id, i.name, c.name
+         GROUP BY i.id, i.name, oi.variant, c.name
          ORDER BY soldQty DESC`),
         db.all(
           `SELECT o.created_at, COALESCE(oi.paid,0) as paid, (oi.qty * COALESCE(oi.unit_price, i.price)) as amount
@@ -1492,7 +1499,7 @@ async function start() {
            WHERE o.created_at IS NOT NULL
            ORDER BY o.created_at ASC`
         ),
-        db.all(`SELECT i.name, i.price, i.available, i.note_options, c.name as category
+        db.all(`SELECT i.name, i.price, i.available, i.note_options, i.option_prices, c.name as category
                 FROM items i LEFT JOIN categories c ON i.category_id = c.id
                 ORDER BY (c.name IS NULL) ASC, c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`)
       ]);
@@ -1522,7 +1529,7 @@ async function start() {
         summaryAll: allRow?.revenueAll || 0,
         orders,
         items,
-        products,
+        products: products.map(p => ({ ...p, variants: itemChoices.itemVariants(p) })),
         series,
         generatedAt: new Date(),
         logoPath: findBildmarkePath()
@@ -1548,7 +1555,7 @@ async function start() {
         db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id`),
         db.all(`SELECT id, status FROM orders`),
-        db.all(`SELECT i.name, c.name as category,
+        db.all(`SELECT ${ORDERED_NAME_SQL} as name, c.name as category,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)),0) as revenueAll,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
@@ -1556,7 +1563,7 @@ async function start() {
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
          LEFT JOIN categories c ON i.category_id = c.id
-         GROUP BY i.id, i.name, c.name
+         GROUP BY i.id, i.name, oi.variant, c.name
          ORDER BY soldQty DESC`)
       ]);
 
@@ -1594,7 +1601,7 @@ async function start() {
       // Ohne ?list= stehen alle Produkte darauf, auch wenn eine Liste aktiv ist
       const list = req.query.list ? await offerLists.requireList(db, req.query.list) : null;
       const items = await db.all(`
-        SELECT i.name, i.price, c.name as category
+        SELECT i.name, i.price, i.note_options, i.option_prices, c.name as category
         FROM items i LEFT JOIN categories c ON i.category_id = c.id
         WHERE COALESCE(i.available, 1) = 1 AND ${offerLists.OFFERED_SQL}
         ORDER BY (c.name IS NULL) ASC, c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC
@@ -1605,7 +1612,10 @@ async function start() {
       for (const it of items) {
         const cat = it.category || 'Sonstiges';
         if (!groups.has(cat)) groups.set(cat, []);
-        groups.get(cat).push(it);
+        const variants = itemChoices.itemVariants(it);
+        // Mit eigenen Preisen eine Zeile je Auswahl, z. B. „Brötchen Lachs“
+        if (variants.length) groups.get(cat).push(...variants.map(v => ({ name: `${it.name} ${v.name}`, price: v.price })));
+        else groups.get(cat).push(it);
       }
 
       const logoBuffer = loadBildmarke();
@@ -1752,7 +1762,6 @@ async function start() {
         const name = String(row['Produktname'] || row['Name'] || '').trim();
         const categoryName = String(row['Kategorie'] || row['Category'] || '').trim();
         const priceStr = String(row['Preis'] || row['Price'] || '0').trim().replace(',', '.');
-        const noteOptions = String(row['Optionen'] || row['Options'] || '').trim();
 
         // Validation
         if (!name) {
@@ -1767,6 +1776,8 @@ async function start() {
         }
 
         try {
+          const { noteOptions, optionPrices } = itemChoices.textToChoices(String(row['Optionen'] || row['Options'] || ''));
+
           // Get or create category
           let categoryId = null;
           if (categoryName) {
@@ -1788,14 +1799,14 @@ async function start() {
           if (existing) {
             // Update existing product
             await db.run(
-              'UPDATE items SET price = ?, note_options = ? WHERE id = ?',
-              [price, noteOptions || null, existing.id]
+              'UPDATE items SET price = ?, note_options = ?, option_prices = ? WHERE id = ?',
+              [price, noteOptions, optionPrices, existing.id]
             );
           } else {
             // Insert new product
             await db.run(
-              'INSERT INTO items (name, category_id, price, available, note_options) VALUES (?, ?, ?, 1, ?)',
-              [name, categoryId, price, noteOptions || null]
+              'INSERT INTO items (name, category_id, price, available, note_options, option_prices) VALUES (?, ?, ?, 1, ?, ?)',
+              [name, categoryId, price, noteOptions, optionPrices]
             );
           }
           

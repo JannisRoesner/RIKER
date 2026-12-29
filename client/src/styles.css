@@ -237,9 +237,6 @@ label { color: var(--muted) }
 .modal h3 { margin-top: 0 }
 .modal .actions { display:flex; gap:10px; margin-top:12px }
 .modal input[type="number"] { width: 100px }
-.note-options { display:flex; flex-wrap:wrap; gap:8px; border-radius:10px }
-.note-options.invalid { outline:2px solid #f87171; outline-offset:6px }
-.note-options.invalid + .form-error { margin-top:12px }
 .modal textarea { width: 100%; height: 70px }
 
 /* Utilities */
@@ -564,3 +561,21 @@ ul.offer-lists { margin:0 0 22px }
 .legal-form { display:grid; gap:6px }
 .legal-form input, .legal-form textarea { margin-bottom:8px; font:inherit; resize:vertical }
 .legal-form .btn { justify-self:start }
+
+.choices { display:grid; gap:8px; border-radius:10px }
+.choices.invalid { outline:2px solid #f87171; outline-offset:6px }
+.choices.invalid + .form-error { margin-top:12px }
+.choices button { display:flex; align-items:center; gap:12px; min-height:52px; padding:12px 14px; border:1px solid rgba(255,255,255,0.14); border-radius:10px; background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer }
+.choices button.active { background:var(--primary); border-color:transparent; color:#fff }
+.choices button:not(.active) i { opacity:0.25 }
+.choices span { flex:1; min-width:0; overflow-wrap:anywhere }
+.stack-form .field-label { margin-top:8px; color:var(--muted) }
+.choice-editor { display:grid; gap:8px }
+.choice-row { display:flex; gap:8px }
+.choice-row input { flex:1; min-width:0 }
+.choice-row .choice-price { flex:0 0 104px; text-align:right }
+.choice-row input[aria-invalid="true"] { border-color:#f87171; box-shadow:0 0 0 3px rgba(239,68,68,0.3) }
+.choice-head { font-size:13px; margin-bottom:-4px }
+.choice-head span:first-child { flex:1 }
+.choice-head span:last-child { flex:0 0 158px }
+.choice-editor .form-error { margin:0 }
