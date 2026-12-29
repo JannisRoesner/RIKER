@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import logo from './bildmarke.png'
 import Admin from './Admin'
 import { LegalLinks, PrivacyPage } from './Legal'
-import { pickTextColor, staffFetch } from './shared'
+import { pickTextColor, priceLabel, staffFetch } from './shared'
 
 function WaiterLoginModal({ onWaiterSet }) {
   const [name, setName] = useState('')
@@ -204,7 +204,7 @@ function MenuGrid({ menu, onAddItem, showColors = false }) {
                   style={colorStyle}
                 >
                   <div>{it.name}</div>
-                  <small style={color ? { color: pickTextColor(color), opacity: 0.85 } : undefined}>{it.price.toFixed(2)}€</small>
+                  <small style={color ? { color: pickTextColor(color), opacity: 0.85 } : undefined}>{priceLabel(it)}</small>
                 </button>
               )
             })}
@@ -224,7 +224,8 @@ function Cart({ items, onRemove, onSubmit, onEditNotes, table }) {
         {items.map((it, idx) => (
           <li key={idx}>
             <div style={{flex:1}}>
-              {it.qty}× {it.name}
+              {it.qty}× {it.name}{it.variant && ' ' + it.variant}
+              <div className="muted" style={{fontSize:12,marginTop:2}}>{(it.price * it.qty).toFixed(2)}€</div>
               {it.notes && <div className="muted" style={{fontSize:12,marginTop:2}}>{it.notes}</div>}
             </div>
             <div style={{display:'flex',gap:4}}>
@@ -349,8 +350,8 @@ function StaffApp() {
     }
     
     // If item has note options, open the modal first before adding to cart
-    if (menuItem.noteOptions && menuItem.noteOptions.length > 0) {
-      const newItem = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions }
+    if (menuItem.variants?.length > 0 || menuItem.noteOptions?.length > 0) {
+      const newItem = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions, variants: menuItem.variants }
       setEditingItem({ newItem })
       return
     }
@@ -372,14 +373,14 @@ function StaffApp() {
     setEditingItem({ index: idx })
   }
 
-  function saveNotes(notes) {
+  function saveNotes({ notes, variant, price }) {
     if (editingItem === null) return
     
     // If editing a new item (not yet in cart), add it now with the notes
     if (editingItem.newItem) {
-      const itemWithNotes = { ...editingItem.newItem, notes }
+      const itemWithNotes = { ...editingItem.newItem, notes, variant, price }
       setCart(c => {
-        const idx = c.findIndex(it => it.id === itemWithNotes.id && (it.notes||'') === (itemWithNotes.notes||''))
+        const idx = c.findIndex(it => it.id === itemWithNotes.id && it.variant === itemWithNotes.variant && (it.notes||'') === (itemWithNotes.notes||''))
         if (idx >= 0) {
           return c.map((it,i) => i===idx ? { ...it, qty: it.qty + 1 } : it)
         }
@@ -387,7 +388,7 @@ function StaffApp() {
       })
     } else {
       // Editing existing cart item
-      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes } : it))
+      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes, variant, price } : it))
     }
     setEditingItem(null)
   }
@@ -407,9 +408,9 @@ function StaffApp() {
     // Group identical items (same id + notes) into single lines
     const grouped = []
     for (const i of cart) {
-      const keyIndex = grouped.findIndex(g => g.id === i.id && (g.notes||'') === (i.notes||''))
+      const keyIndex = grouped.findIndex(g => g.id === i.id && g.variant === i.variant && (g.notes||'') === (i.notes||''))
       if (keyIndex >= 0) { grouped[keyIndex].qty += i.qty }
-      else { grouped.push({ id: i.id, qty: i.qty, notes: i.notes }) }
+      else { grouped.push({ id: i.id, qty: i.qty, notes: i.notes, variant: i.variant }) }
     }
     const body = { tableNumber: table, items: grouped, waiter }
     const res = await staffFetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -526,41 +527,46 @@ function EditNotesModal({ item, menu, optionRequired, onCancel, onSave }) {
   // Aus dem aktuellen Menü, falls sich die Optionen seit dem Antippen geändert haben
   const current = menu.flatMap(c => c.items).find(it => it.id === item.id)
   const noteOptions = current?.noteOptions || item.noteOptions || []
-  const [selected, setSelected] = useState(() => splitNotes(item.notes).filter(n => noteOptions.includes(n)))
-  const [text, setText] = useState(() => splitNotes(item.notes).filter(n => !noteOptions.includes(n)).join(', '))
+  const variants = current?.variants || item.variants || []
+  // Bei eigenen Preisen bestimmt genau eine Auswahl den Preis, sonst gehen auch mehrere
+  const single = variants.length > 0
+  const choices = single ? variants : noteOptions.map(name => ({ name }))
+  const isChoice = name => choices.some(c => c.name === name)
+  // Hat das Produkt erst seit eben eigene Preise, steht die Auswahl noch in den Notizen
+  const inNotes = item.variant ? [] : splitNotes(item.notes).filter(isChoice)
+  const [selected, setSelected] = useState(() => single && item.variant ? [item.variant].filter(isChoice) : single ? inNotes.slice(0, 1) : inNotes)
+  const [text, setText] = useState(() => splitNotes(item.notes).filter(n => !inNotes.includes(n)).join(', '))
   const [error, setError] = useState('')
-  const required = optionRequired && noteOptions.length > 0
+  const required = optionRequired && choices.length > 0
 
-  function toggleOption(option) {
-    setSelected(s => s.includes(option) ? s.filter(o => o !== option) : [...s, option])
+  function toggle(name) {
+    setSelected(s => s.includes(name) ? s.filter(n => n !== name) : single ? [name] : [...s, name])
     setError('')
   }
 
   function save() {
-    if (required && !selected.some(o => noteOptions.includes(o))) {
-      setError('Bitte hier zuerst eine Option auswählen.')
+    if ((single || required) && !selected.some(isChoice)) {
+      setError('Bitte hier zuerst etwas auswählen.')
       return
     }
-    onSave([...selected, text.trim()].filter(Boolean).join(', '))
+    const variant = single ? variants.find(v => v.name === selected[0]) : undefined
+    const notes = [...(single ? [] : selected), text.trim()].filter(Boolean).join(', ')
+    onSave({ notes, variant: variant?.name, price: variant ? variant.price : current?.price ?? item.price })
   }
 
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>{noteOptions.length > 0 ? 'Auswahl' : 'Sonderwünsche'} für {item.name}</h3>
-        {noteOptions.length > 0 && (
+        <h3>{choices.length > 0 ? 'Auswahl' : 'Sonderwünsche'} für {item.name}</h3>
+        {choices.length > 0 && (
           <div style={{marginBottom: 16}}>
-            <div id="note-options-label" style={{marginBottom: 8}}>Optionen wählen{required && ' (Pflicht)'}</div>
-            <div className={`note-options ${error ? 'invalid' : ''}`} role="group" aria-labelledby="note-options-label">
-              {noteOptions.map(opt => (
-                <button
-                  key={opt}
-                  className={`btn ${selected.includes(opt) ? 'btn-primary' : 'btn-ghost'}`}
-                  aria-pressed={selected.includes(opt)}
-                  onClick={() => toggleOption(opt)}
-                  type="button"
-                >
-                  {opt}
+            <div className={`choices ${error ? 'invalid' : ''}`} role="group" aria-label="Auswahl">
+              {choices.map(c => (
+                <button key={c.name} type="button" aria-pressed={selected.includes(c.name)}
+                  className={selected.includes(c.name) ? 'active' : ''} onClick={() => toggle(c.name)}>
+                  <i className={`fa-solid ${selected.includes(c.name) ? 'fa-circle-check' : 'fa-circle'}`} aria-hidden="true" />
+                  <span>{c.name}</span>
+                  {single && <strong>{c.price.toFixed(2)}€</strong>}
                 </button>
               ))}
             </div>
@@ -758,8 +764,8 @@ function GuestOrder({ tableNumber }) {
   }
 
   function addItem(menuItem) {
-    if (menuItem.noteOptions && menuItem.noteOptions.length > 0) {
-      const item = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions }
+    if (menuItem.variants?.length > 0 || menuItem.noteOptions?.length > 0) {
+      const item = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions, variants: menuItem.variants }
       setEditingItem({ newItem: item })
       return
     }
@@ -773,17 +779,17 @@ function GuestOrder({ tableNumber }) {
   function removeItem(idx) { setCart(c => c.filter((_, i) => i !== idx)) }
   function startEditNotes(idx) { setEditingItem({ index: idx }) }
 
-  function saveNotes(notes) {
+  function saveNotes({ notes, variant, price }) {
     if (editingItem === null) return
     if (editingItem.newItem) {
-      const itemWithNotes = { ...editingItem.newItem, notes }
+      const itemWithNotes = { ...editingItem.newItem, notes, variant, price }
       setCart(c => {
-        const idx = c.findIndex(it => it.id === itemWithNotes.id && (it.notes || '') === (itemWithNotes.notes || ''))
+        const idx = c.findIndex(it => it.id === itemWithNotes.id && it.variant === itemWithNotes.variant && (it.notes || '') === (itemWithNotes.notes || ''))
         if (idx >= 0) return c.map((it, i) => i === idx ? { ...it, qty: it.qty + 1 } : it)
         return [...c, itemWithNotes]
       })
     } else {
-      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes } : it))
+      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes, variant, price } : it))
     }
     setEditingItem(null)
   }
@@ -794,9 +800,9 @@ function GuestOrder({ tableNumber }) {
     try {
       const grouped = []
       for (const i of cart) {
-        const k = grouped.findIndex(g => g.id === i.id && (g.notes || '') === (i.notes || ''))
+        const k = grouped.findIndex(g => g.id === i.id && g.variant === i.variant && (g.notes || '') === (i.notes || ''))
         if (k >= 0) grouped[k].qty += i.qty
-        else grouped.push({ id: i.id, qty: i.qty, notes: i.notes })
+        else grouped.push({ id: i.id, qty: i.qty, notes: i.notes, variant: i.variant })
       }
       const res = await fetch('/api/orders', {
         method: 'POST',
@@ -870,7 +876,8 @@ function GuestOrder({ tableNumber }) {
                   {cart.map((it, idx) => (
                     <li key={idx}>
                       <div style={{ flex: 1 }}>
-                        {it.qty}× {it.name}
+                        {it.qty}× {it.name}{it.variant && ' ' + it.variant}
+                        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{(it.price * it.qty).toFixed(2)}€</div>
                         {it.notes && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{it.notes}</div>}
                       </div>
                       <div style={{ display: 'flex', gap: 4 }}>

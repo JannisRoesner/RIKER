@@ -22,3 +22,11 @@ export async function staffFetch(url, options) {
   }
   return res
 }
+
+// „ab“, sobald die Auswahl verschieden viel kostet
+export function priceLabel(item) {
+  const prices = (item.variants || []).map(v => v.price)
+  if (!prices.length) return Number(item.price).toFixed(2) + '€'
+  const min = Math.min(...prices)
+  return (min === Math.max(...prices) ? '' : 'ab ') + min.toFixed(2) + '€'
+}

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { LegalPanel } from './Legal'
-import { pickTextColor, staffFetch } from './shared'
+import { pickTextColor, priceLabel, staffFetch } from './shared'
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip
@@ -176,9 +176,9 @@ function OptionRequiredSwitch() {
           <input type="checkbox" checked={!!required} disabled={required === null || busy} onChange={e => toggle(e.target.checked)} />
           <span className="slider" />
         </span>
-        <span>Auswahl einer Option ist Pflicht</span>
+        <span>Auswahl ist Pflicht</span>
       </label>
-      <p className="muted hint">Gilt für alle Produkte mit Optionen. Soll auch „nichts davon“ möglich sein, lege beim Produkt eine Option wie „ohne“ an. Notizen bleiben freiwillig.</p>
+      <p className="muted hint">Gilt für alle Produkte mit Auswahl. Soll auch „nichts davon“ möglich sein, lege beim Produkt eine Auswahl wie „ohne“ an. Bei verschiedenen Preisen ist die Auswahl immer Pflicht. Notizen bleiben freiwillig.</p>
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
   )
@@ -221,10 +221,10 @@ function ItemList({ items, categories, offers, onChanged }) {
               <span className="color-swatch" style={{ background: it.color || 'transparent', borderStyle: it.color ? 'solid' : 'dashed' }} />
               <span className="product-name">
                 {it.name}
-                {it.note_options && <small className="muted">{it.note_options.split(',').map(o => o.trim()).filter(Boolean).join(', ')}</small>}
+                {it.note_options && <small className="muted">{optionNames(it).map(n => it.option_prices[n] === undefined ? n : `${n} ${it.option_prices[n].toFixed(2)}€`).join(', ')}</small>}
                 {active?.hiddenItemIds.includes(it.id) && <small className="not-offered">Gerade nicht im Angebot („{active.name}“)</small>}
               </span>
-              <span className="product-price">{Number(it.price).toFixed(2)}€</span>
+              <span className="product-price">{priceLabel(it)}</span>
               <i className="fa-solid fa-pen muted" aria-hidden="true" />
             </button>
           ))}
@@ -243,18 +243,47 @@ function ItemList({ items, categories, offers, onChanged }) {
   )
 }
 
+function optionNames(item) {
+  return (item.note_options || '').split(',').map(o => o.trim()).filter(Boolean)
+}
+
 function ItemDialog({ item, categories, lists, onClose, onSaved }) {
   const isNew = !item.id
   const [form, setForm] = useState({
     name: item.name || '',
     category_id: item.category_id ? String(item.category_id) : '',
     price: isNew ? '' : Number(item.price).toFixed(2).replace('.', ','),
-    note_options: item.note_options || '',
     color: item.color || ''
   })
   const [hiddenInLists, setHiddenInLists] = useState(() => lists.filter(l => l.hiddenItemIds.includes(item.id)).map(l => l.id))
+  const money = n => Number(n).toFixed(2).replace('.', ',')
+  const parsePrice = text => Number(text.replace('€', '').replace(',', '.').trim() || NaN)
+  const [choices, setChoices] = useState(() => optionNames(item).map(name => {
+    const own = item.option_prices[name]
+    return { name, price: own === undefined ? '' : money(own) }
+  }))
+  const [choiceError, setChoiceError] = useState(null) // { row, field, text }
+  const priced = choices.some(c => c.price.trim())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  function setChoice(row, change) {
+    setChoices(cs => cs.map((c, i) => i === row ? { ...c, ...change } : c))
+    setChoiceError(null)
+  }
+
+  // Leere Zeilen zählen nicht. Liefert null, wenn etwas nicht stimmt.
+  function checkChoices() {
+    const used = choices.map((c, row) => ({ row, name: c.name.trim(), price: c.price.trim() })).filter(c => c.name || c.price)
+    const fail = (row, field, text) => { setChoiceError({ row, field, text }); return null }
+    for (const c of used) {
+      if (!c.name) return fail(c.row, 'name', 'Bitte einen Namen eintippen, z. B. Käse.')
+      if (c.name.includes(',')) return fail(c.row, 'name', 'Bitte ohne Komma. Für jede Auswahl eine eigene Zeile anlegen.')
+      if (c.price && !(parsePrice(c.price) >= 0)) return fail(c.row, 'price', `Bitte einen gültigen Preis für „${c.name}“ eintippen, z. B. 3,50, oder das Feld leer lassen.`)
+      if (used.some(o => o.row < c.row && o.name.toLowerCase() === c.name.toLowerCase())) return fail(c.row, 'name', `„${c.name}“ gibt es schon.`)
+    }
+    return used.map(c => ({ name: c.name, price: c.price ? parsePrice(c.price) : null }))
+  }
 
   const set = (field) => (e) => setForm(f => ({ ...f, [field]: e.target.value }))
 
@@ -273,15 +302,18 @@ function ItemDialog({ item, categories, lists, onClose, onSaved }) {
   function save(e) {
     e.preventDefault()
     const name = form.name.trim()
-    const price = Number(form.price.replace('€', '').replace(',', '.').trim() || NaN)
     if (!name) return setError('Bitte einen Namen eingeben.')
+    const newChoices = checkChoices()
+    if (!newChoices) return
+    const price = parsePrice(form.price)
     if (!Number.isFinite(price)) return setError('Bitte einen gültigen Preis eingeben, z. B. 3,50.')
     run(() => send(isNew ? 'api/admin/items' : 'api/admin/items/' + item.id, isNew ? 'POST' : 'PUT', {
       name,
       price,
+      note_options: newChoices.map(c => c.name).join(', ') || null,
+      option_prices: Object.fromEntries(newChoices.filter(c => c.price !== null).map(c => [c.name, c.price])),
       category_id: form.category_id ? Number(form.category_id) : null,
       available: isNew || item.available ? 1 : 0,
-      note_options: form.note_options.trim() || null,
       color: form.color || null,
       hiddenInLists
     }))
@@ -311,9 +343,33 @@ function ItemDialog({ item, categories, lists, onClose, onSaved }) {
           {!form.category_id && <small className="muted">Ohne Kategorie erscheint das Produkt nicht beim Bestellen.</small>}
           <label htmlFor="item-price">Preis in Euro</label>
           <input id="item-price" inputMode="decimal" placeholder="3,50" value={form.price} onChange={set('price')} />
-          <label htmlFor="item-options">Optionen, mit Komma getrennt</label>
-          <input id="item-options" placeholder="z. B. Ketchup, Mayo" value={form.note_options} onChange={set('note_options')} />
-          <small className="muted">Erscheinen beim Bestellen als Knöpfe zum Antippen.</small>
+          <div id="choices-label" className="field-label">Auswahl (freiwillig)</div>
+          <div className="choice-editor" role="group" aria-labelledby="choices-label">
+            {choices.length > 0 && <div className="choice-row choice-head muted"><span>Name</span><span>Eigener Preis</span></div>}
+            {choices.map((c, row) => (
+              <React.Fragment key={row}>
+                <div className="choice-row">
+                  <input aria-label={`Auswahl ${row + 1}: Name`} placeholder={['z. B. Käse', 'z. B. Lachs'][row] || 'Name'} value={c.name} autoFocus={!c.name && row === choices.length - 1}
+                    aria-invalid={choiceError?.row === row && choiceError.field === 'name'} onChange={e => setChoice(row, { name: e.target.value })} />
+                  <input aria-label={`Auswahl ${row + 1}: eigener Preis, freiwillig`} className="choice-price" inputMode="decimal" placeholder={form.price || 'leer'} value={c.price}
+                    aria-invalid={choiceError?.row === row && choiceError.field === 'price'} onChange={e => setChoice(row, { price: e.target.value })} />
+                  <button type="button" className="btn btn-ghost" aria-label={`${c.name || `Auswahl ${row + 1}`} entfernen`}
+                    onClick={() => { setChoices(cs => cs.filter((_, i) => i !== row)); setChoiceError(null) }}>
+                    <i className="fa-solid fa-trash" aria-hidden="true" />
+                  </button>
+                </div>
+                {choiceError?.row === row && <p className="form-error" role="alert">{choiceError.text}</p>}
+              </React.Fragment>
+            ))}
+            <button type="button" className="btn btn-secondary" onClick={() => setChoices(cs => [...cs, { name: '', price: '' }])}>
+              <i className="fa-solid fa-plus" aria-hidden="true" /> Auswahl hinzufügen
+            </button>
+            <small className="muted">
+              {choices.length === 0 && 'Zum Beispiel Käse und Lachs oder Ketchup und Mayo.'}
+              {choices.length > 0 && !priced && 'Alles kostet gleich viel. Beim Bestellen kann man auch mehrere antippen. Für verschiedene Preise rechts einen eigenen Preis eintragen.'}
+              {priced && `Beim Bestellen wählt man genau eine.${choices.some(c => c.name.trim() && !c.price.trim()) ? ` Ohne eigenen Preis gilt der Produktpreis${form.price.trim() ? ` von ${form.price.trim()} €` : ''}.` : ''}`}
+            </small>
+          </div>
           <label htmlFor="item-color">Farbe des Knopfs</label>
           <div className="color-row">
             <span className="color-pick">
@@ -1228,7 +1284,7 @@ function ImportProductsModal({ onClose, onSuccess }) {
             Excel-Datei mit Spalten: <strong>Produktname, Kategorie, Preis, Optionen</strong>
           </div>
           <div className="muted" style={{fontSize: 11}}>
-            Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
+            Verschiedene Preise stehen bei den Optionen, z. B. <strong>Käse, Lachs=4,50</strong>. Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
           </div>
         </div>
         

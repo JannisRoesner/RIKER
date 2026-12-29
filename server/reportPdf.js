@@ -387,15 +387,21 @@ function groupProducts(products) {
   return map;
 }
 
+function priceRange(product) {
+  const prices = product.variants?.length ? product.variants.map(v => v.price) : [product.price];
+  const min = Math.min(...prices);
+  return (Math.max(...prices) > min ? 'ab ' : '') + fmtEuro(min);
+}
+
 function drawProductCatalog(doc, y, products, ctx) {
   const groups = groupProducts(products);
   const rowH = 17;
   const headerH = 20;
   const columns = [
     { label: 'Artikel', width: CONTENT_W - 80 - 70 - 140, value: r => r.name || '—' },
-    { label: 'Preis', width: 80, align: 'right', value: r => fmtEuro(r.price) },
+    { label: 'Preis', width: 80, align: 'right', value: r => priceRange(r) },
     { label: 'Status', width: 70, value: r => (Number(r.available) === 0 ? 'inaktiv' : 'aktiv') },
-    { label: 'Optionen', width: 140, value: r => r.note_options || '—' }
+    { label: 'Optionen', width: 140, value: r => (r.variants?.length ? r.variants.map(v => `${v.name} ${fmtEuro(v.price)}`).join(', ') : r.note_options) || '—' }
   ];
 
   function drawHeader(atY) {

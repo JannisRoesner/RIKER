@@ -10,7 +10,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Artikel nach Kategorien gruppiert, Menge und Notizen (Sonderwünsche)
 - Pro Artikel konfigurierbare Button-Farbe (im Admin) mit automatisch lesbarer Textfarbe
 - Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral. Die Selbstbestellung der Gäste ist immer neutral
-- Vordefinierte Notizoptionen pro Artikel (z. B. „Ketchup, Mayo" für Pommes), auf Wunsch als Pflichtauswahl
+- Auswahl pro Artikel (z. B. „Ketchup, Mayo" für Pommes), auf Wunsch als Pflichtauswahl oder mit eigenen Preisen (z. B. Brötchen mit Käse 3,00 €, mit Lachs 4,50 €)
 - „Bestellung abschicken“: legt Order an, erzeugt Bon‑Datei und leert Tisch/Warenkorb
 
 ### Selbstbestellung durch Gäste (experimentell)
@@ -35,12 +35,13 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Fünf Bereiche: Übersicht, Produkte, Tische, Abrechnung, Einstellungen
 - „Abmelden“ meldet das Gerät ganz ab, danach ist wieder PIN oder Admin-Passwort nötig
 - Übersicht mit Live-Kennzahlen (Umsatz bezahlt/gesamt/offen, offene Bestellungen) und Grafiken: Umsatzverlauf (kumuliert), Top-Artikel — Auto-Refresh alle 15 s
-- Stammdaten: Kategorien, Produkte (inkl. Notizoptionen und Button-Farbe), Tische
+- Stammdaten: Kategorien, Produkte (inkl. Auswahl und Button-Farbe), Tische
 - Tische: Einzeln oder als Bereich anlegen (z. B. „1-30"). Tische mit Namen (z. B. „Theke“) stehen wahlweise vor oder nach den Nummern
 - Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Selbstbestellungen von Gästen sind nur bei „Alle Bestellungen“ dabei
-- Pflichtauswahl (Admin → Produkte): Ist der Schalter an, lässt sich ein Artikel mit Optionen erst speichern, wenn eine gewählt ist. Gilt für Kasse und Selbstbestellung, auch serverseitig. Notizen bleiben freiwillig. Standard: aus
+- Auswahl mit eigenen Preisen: Trägt man beim Produkt für einen Eintrag einen eigenen Preis ein, wählt man beim Bestellen genau einen. Einträge ohne eigenen Preis kosten den Produktpreis. Die Auswahl gehört dann zum Namen („Brötchen Lachs“): auf Bon und SPOCK2, in Küche, Bezahlen, Berichten und Preisliste. Ohne eigene Preise steht sie als Notiz unter dem Artikel, auch mehrere sind möglich
+- Pflichtauswahl (Admin → Produkte): Ist der Schalter an, lässt sich ein Artikel mit Auswahl erst speichern, wenn eine gewählt ist. Gilt für Kasse und Selbstbestellung, auch serverseitig. Notizen bleiben freiwillig. Standard: aus
 - Angebotslisten (Admin → Produkte): z. B. „Prunksitzung“ und „Kinderfasching“ einmal zusammenstellen und per Knopf umschalten. Die aktive Liste bestimmt, was Kasse und Selbstbestellung anbieten. „Alle Produkte“ ist Standard. Neue Produkte stehen in jeder Liste, bis sie abgewählt werden. Bestellungen, Bezahlen, Berichte und SPOCK2 bleiben unberührt
-- Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung
+- Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung. Eigene Preise stehen in der Spalte „Optionen“, z. B. `Käse, Lachs=4.50`
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
 - Selbstbestellung durch Gäste (experimentell) per Schalter aktivieren/deaktivieren
 - Reports (Tagesumsatz bezahlt, Bestellungen, verkaufte Artikel) zusätzlich in separatem Fenster
@@ -149,7 +150,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 1) Tisch direkt im angezeigten Raster antippen (kein separater „Tisch wählen"-Schritt). Über „Ändern" zurück zum Raster; bei gefülltem Warenkorb erscheint beim Wechsel eine Bestätigung.
 2) Optional: Kellnername eingeben (wird auf Bon gedruckt).
 3) Artikel auswählen, Menge/Notizen setzen, in den Warenkorb legen.
-   - Für Artikel mit vordefinierten Optionen (z. B. „Ketchup, Mayo" bei Pommes) können diese per Klick ausgewählt werden.
+   - Für Artikel mit einer Auswahl (z. B. „Ketchup, Mayo" bei Pommes) kann diese per Klick getroffen werden.
 4) Bestellung abschicken → Bon‑Datei wird erzeugt, Küche sieht den Auftrag.
 5) In „Küche" Bestellungen bearbeiten/abschließen.
 6) In „Service" offene Einheiten auswählen und bezahlen (Teilzahlung möglich).
@@ -169,11 +170,12 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 ### API‑Endpunkte (Auswahl)
 
 #### Menü & Bestellungen
-- GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel), nur Produkte der aktiven Angebotsliste
-- POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`, Antwort `{ id, total, paid }` (`paid`: automatisch als bezahlt markiert)
+- GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions`, `variants` und `color` pro Artikel). `variants: [{ name, price }]` ist leer, solange keine Auswahl einen eigenen Preis hat, nur Produkte der aktiven Angebotsliste
+- POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes, variant}] }`, Antwort `{ id, total, paid }` (`paid`: automatisch als bezahlt markiert)
   - `qty` ganzzahlig, höchstens 100 Positionen und 999 Stück pro Bestellung (Gäste: 50 Stück), Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
   - Artikel, die nicht in der aktiven Angebotsliste stehen, ergeben 400
   - Bei eingeschalteter Pflichtauswahl muss `notes` bei Artikeln mit Optionen mindestens eine davon enthalten (mit Komma getrennt), sonst 400
+  - Bei Artikeln mit `variants` ist `variant` mit einem der Namen Pflicht, sonst 400. Bestellungen liefern den Namen dann fertig als „Brötchen Lachs“
   - Selbstbestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Selbstbestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
@@ -215,7 +217,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 
 #### Admin Stammdaten
 - GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten
-- GET/POST/PUT/DELETE `/api/admin/items` — Produkte verwalten (inkl. `note_options`, optional `hiddenInLists: [listId]`)
+- GET/POST/PUT/DELETE `/api/admin/items` — Produkte verwalten (inkl. `note_options`, eigene Preise als `option_prices: { "Lachs": 4.5 }`, optional `hiddenInLists: [listId]`)
 - GET/POST/PUT/DELETE `/api/admin/offer-lists` — Angebotslisten verwalten, Antwort immer `{ activeId, lists: [{ id, name, hiddenItemIds }] }`
   - PUT `/api/admin/offer-lists/:id` mit `{ name }` und/oder `{ hiddenItemIds }`
   - POST `/api/admin/offer-lists/active` — `{ id }` schaltet um, `null` heißt alle Produkte

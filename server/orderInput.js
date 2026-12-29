@@ -38,7 +38,7 @@ function parseItems(items, maxTotal = MAX_QTY) {
     if (!Number.isInteger(id) || id <= 0) throw new InputError('Ungültiger Artikel');
     const notes = cleanText(it.notes);
     if (notes.length > MAX_NOTES) throw new InputError(`Notiz zu lang (höchstens ${MAX_NOTES} Zeichen)`);
-    return { id, qty: parseQty(it.qty), notes };
+    return { id, qty: parseQty(it.qty), notes, variant: cleanText(it.variant) };
   });
   if (parsed.reduce((sum, it) => sum + it.qty, 0) > maxTotal) {
     throw new InputError(`Zu viele Artikel in einer Bestellung (höchstens ${maxTotal})`);

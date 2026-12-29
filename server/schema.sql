@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS items (
   price REAL NOT NULL DEFAULT 0,
   available INTEGER DEFAULT 1,
   note_options TEXT,
+  option_prices TEXT, -- eigene Preise der Auswahl als JSON, z. B. {"Lachs":4.5}
   color TEXT
 );
 
@@ -33,7 +34,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   qty INTEGER DEFAULT 1,
   notes TEXT,
   paid INTEGER DEFAULT 0,
-  unit_price REAL
+  unit_price REAL,
+  variant TEXT -- gewählte Auswahl mit eigenem Preis, Teil des Namens
 );
 
 CREATE TABLE IF NOT EXISTS tables (
