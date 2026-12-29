@@ -533,7 +533,7 @@ async function start() {
       lines.push(`Tisch: ${tableNumber}`);
       lines.push('---');
       for (const it of items) {
-        lines.push(`${it.qty} x ${it.name} (${it.price} je) ${it.notes ? '- ' + it.notes : ''}`);
+        lines.push(`${it.qty} x ${it.line.name} (${it.price} je) ${it.line.notes ? '- ' + it.line.notes : ''}`);
       }
       lines.push('---');
       lines.push(`Summe: ${total.toFixed(2)}€`);
@@ -662,7 +662,8 @@ async function start() {
     else rows = await db.all('SELECT * FROM orders ORDER BY created_at DESC');
     // attach items with category info
     for (const o of rows) {
-      o.items = await db.all(`SELECT oi.*, ${ORDERED_NAME_SQL} as name, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
+      const items = await db.all(`SELECT oi.*, i.name, i.note_options, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
+      o.items = items.map(({ note_options, ...it }) => ({ ...it, ...itemChoices.orderedLine(it.name, it.variant, it.notes, note_options) }));
     }
     res.json(rows);
   });
@@ -1036,8 +1037,8 @@ async function start() {
     const tableNumber = req.params.number;
     try {
       const rows = await db.all(
-        `SELECT oi.id as id, oi.order_id, oi.qty, oi.notes, COALESCE(oi.paid,0) as paid,
-                ${ORDERED_NAME_SQL} as name, COALESCE(oi.unit_price, i.price) as price,
+        `SELECT oi.id as id, oi.order_id, oi.qty, oi.notes, oi.variant, COALESCE(oi.paid,0) as paid,
+                i.name, i.note_options, COALESCE(oi.unit_price, i.price) as price,
                 o.table_number
          FROM order_items oi
          JOIN items i ON oi.item_id = i.id
@@ -1050,14 +1051,15 @@ async function start() {
       // Expand rows so each qty unit becomes a separate entry for individual selection
       const expanded = [];
       rows.forEach(row => {
+        const line = itemChoices.orderedLine(row.name, row.variant, row.notes, row.note_options);
         for (let i = 0; i < Math.min(row.qty, MAX_QTY); i++) {
           expanded.push({
             id: `${row.id}-${i}`,  // unique ID per unit
             order_item_id: row.id,  // original order_item id for backend reference
             order_id: row.order_id,
-            name: row.name,
+            name: line.name,
             price: row.price,
-            notes: row.notes,
+            notes: line.notes,
             table_number: row.table_number
           });
         }
