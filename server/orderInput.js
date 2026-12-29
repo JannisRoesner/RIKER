@@ -46,4 +46,9 @@ function parseItems(items, maxTotal = MAX_QTY) {
   return parsed;
 }
 
-module.exports = { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems };
+// Optionen und Notizen stehen beide als Text mit Komma dazwischen
+function splitOptions(value) {
+  return String(value || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+module.exports = { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems, splitOptions };

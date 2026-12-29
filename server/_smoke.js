@@ -258,6 +258,34 @@ async function main() {
     check('order with unknown item rejected (400)', r.status === 400, `status=${r.status}`);
     check('rejected orders leave nothing behind', (await countOrders()) === before);
 
+    // --- Pflichtauswahl bei Optionen ---
+    const optBefore = (await readSettings()).optionRequired;
+    r = await fetch(base + '/api/admin/items', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'Smoke Pommes', price: 1, available: 1, note_options: 'Ketchup, Mayo' }) });
+    const optItem = (await r.json()).id;
+    const optOrders = [];
+    const orderOption = async (id, notes, extra) => {
+      const res = await postOrder({ tableNumber: firstTable.number, items: [{ id, qty: 1, notes }], ...extra });
+      if (res.status === 200) optOrders.push((await res.json()).id);
+      return res.status;
+    };
+    await saveSettings({ optionRequired: false, guestOrderingEnabled: true });
+    check('option optional when switched off', await orderOption(optItem, '') === 200);
+    check('invalid optionRequired rejected (400)', (await saveSettings({ optionRequired: 'ja' })).status === 400);
+    await saveSettings({ optionRequired: true });
+    check('public settings show optionRequired', (await (await anon(base + '/api/settings')).json()).optionRequired === true);
+    check('order without option rejected (400)', await orderOption(optItem, '') === 400);
+    check('order with note only rejected (400)', await orderOption(optItem, 'ohne Salz') === 400);
+    check('guest order without option rejected (400)', await orderOption(optItem, '', { guest: true, customerName: 'SmokeTest' }) === 400);
+    check('order with option and note accepted', await orderOption(optItem, 'Mayo, ohne Salz') === 200);
+    await fetch(base + `/api/admin/items/${optItem}`, { method: 'PUT', headers: auth, body: JSON.stringify({ name: 'Smoke Pommes', price: 1, available: 1, note_options: ' , ' }) });
+    check('item without options needs none', await orderOption(optItem, '') === 200);
+    await saveSettings({ optionRequired: optBefore, guestOrderingEnabled: false });
+    for (const id of optOrders) {
+      await db.run('DELETE FROM order_items WHERE order_id = ?', id);
+      await db.run('DELETE FROM orders WHERE id = ?', id);
+    }
+    await fetch(base + `/api/admin/items/${optItem}`, { method: 'DELETE' });
+
     // --- Station print ack / per-station complete (SPOCK2 multi-station) ---
     const sid = createdOrderId;
     const feed = async (st) => (await (await fetch(base + `/api/orders?station=${st}&unprinted=1&after_id=${sid - 1}`)).json()).map(o => o.id);

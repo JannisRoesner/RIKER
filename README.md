@@ -10,7 +10,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Artikel nach Kategorien gruppiert, Menge und Notizen (Sonderwünsche)
 - Pro Artikel konfigurierbare Button-Farbe (im Admin) mit automatisch lesbarer Textfarbe
 - Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral. Die Selbstbestellung der Gäste ist immer neutral
-- Vordefinierte Notizoptionen pro Artikel (z. B. „Ketchup, Mayo" für Pommes)
+- Vordefinierte Notizoptionen pro Artikel (z. B. „Ketchup, Mayo" für Pommes), auf Wunsch als Pflichtauswahl
 - „Bestellung abschicken“: legt Order an, erzeugt Bon‑Datei und leert Tisch/Warenkorb
 
 ### Selbstbestellung durch Gäste (experimentell)
@@ -38,6 +38,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Stammdaten: Kategorien, Produkte (inkl. Notizoptionen und Button-Farbe), Tische
 - Tische: Einzeln oder als Bereich anlegen (z. B. „1-30"). Tische mit Namen (z. B. „Theke“) stehen wahlweise vor oder nach den Nummern
 - Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Selbstbestellungen von Gästen sind nur bei „Alle Bestellungen“ dabei
+- Pflichtauswahl (Admin → Produkte): Ist der Schalter an, lässt sich ein Artikel mit Optionen erst speichern, wenn eine gewählt ist. Gilt für Kasse und Selbstbestellung, auch serverseitig. Notizen bleiben freiwillig. Standard: aus
 - Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
 - Selbstbestellung durch Gäste (experimentell) per Schalter aktivieren/deaktivieren
@@ -170,6 +171,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 - GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel)
 - POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`, Antwort `{ id, total, paid }` (`paid`: automatisch als bezahlt markiert)
   - `qty` ganzzahlig, höchstens 100 Positionen und 999 Stück pro Bestellung (Gäste: 50 Stück), Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
+  - Bei eingeschalteter Pflichtauswahl muss `notes` bei Artikeln mit Optionen mindestens eine davon enthalten (mit Komma getrennt), sonst 400
   - Selbstbestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Selbstbestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
@@ -193,7 +195,7 @@ Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim A
 
 #### Tisch-Service (Bezahlen)
 - GET `/api/tables` — verfügbare Tische, fertig sortiert
-- GET `/api/settings` — öffentliche Feature-Flags, z. B. `{ guestOrderingEnabled }`
+- GET `/api/settings` — öffentliche Feature-Flags, z. B. `{ guestOrderingEnabled, optionRequired }`
 - GET `/api/legal` — Impressum-Link und Angaben der Datenschutzseite, öffentlich: `{ imprintUrl, controller, hosting, retention }`
 - GET `/api/tables/:number/items` — offene Einheiten eines Tisches (qty expandiert)
 - POST `/api/tables/:number/pay-items` — `{ itemIds:["<order_item_id>-<index>", ...] }`
@@ -230,7 +232,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - GET `/api/admin/reports/orders?date=YYYY-MM-DD` — Bestellungen für einen Tag
 - GET `/api/admin/reports/items?date=YYYY-MM-DD` — Verkaufte Artikel (gesamt + bezahlt)
 - GET `/api/admin/reports/timeseries?bucket=<min>` — Umsatzverlauf (Zeitreihe, kumuliert) für die Dashboard-Grafiken
-- GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean, tableNamesPosition: "before" | "after", autoPaidAll: boolean }`
+- GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean, tableNamesPosition: "before" | "after", autoPaidAll: boolean, optionRequired: boolean }`
 - POST `/api/admin/legal` — Angaben für Impressum und Datenschutz speichern (nur mitgeschickte Felder, Felder wie `/api/legal`)
 - POST `/api/admin/reset` — Kasse auf Null (löscht alle Bestellungen + Bons)
 
