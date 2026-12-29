@@ -9,6 +9,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Kellnername optional erfassbar
 - Artikel nach Kategorien gruppiert, Menge und Notizen (Sonderwünsche)
 - Pro Artikel konfigurierbare Button-Farbe (im Admin) mit automatisch lesbarer Textfarbe
+- Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral
 - Vordefinierte Notizoptionen pro Artikel (z. B. „Ketchup, Mayo" für Pommes)
 - „Bestellung abschicken“: legt Order an, erzeugt Bon‑Datei und leert Tisch/Warenkorb
 
@@ -246,6 +247,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2026‑12: Admin-Bereich neu aufgeteilt, mit Abmelden und einem Dialog zum Bearbeiten von Produkten
 - 2026‑12: Tische mit Namen wahlweise vor oder nach den Nummern einsortieren; Bestellungen einzelner Tische oder alle automatisch als bezahlt markieren
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
+- 2026‑12: Artikelfarben pro Gerät im Menü abschaltbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 
 

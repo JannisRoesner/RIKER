@@ -175,7 +175,7 @@ function TableHeaderChip({ value, onChange }) {
   )
 }
 
-function MenuGrid({ menu, onAddItem }) {
+function MenuGrid({ menu, onAddItem, showColors = true }) {
   return (
     <div className="menu-grid">
       {menu.map(cat => (
@@ -191,8 +191,9 @@ function MenuGrid({ menu, onAddItem }) {
             }}
           >
             {cat.items.map(it => {
-              const colorStyle = it.color
-                ? { width: '100%', background: it.color, color: pickTextColor(it.color), borderColor: 'transparent' }
+              const color = showColors ? it.color : null
+              const colorStyle = color
+                ? { width: '100%', background: color, color: pickTextColor(color), borderColor: 'transparent' }
                 : { width: '100%' }
               return (
                 <button
@@ -202,7 +203,7 @@ function MenuGrid({ menu, onAddItem }) {
                   style={colorStyle}
                 >
                   <div>{it.name}</div>
-                  <small style={it.color ? { color: pickTextColor(it.color), opacity: 0.85 } : undefined}>{it.price.toFixed(2)}€</small>
+                  <small style={color ? { color: pickTextColor(color), opacity: 0.85 } : undefined}>{it.price.toFixed(2)}€</small>
                 </button>
               )
             })}
@@ -259,6 +260,8 @@ function StaffApp() {
   const [view, setView] = useState('order')
   const [tables, setTables] = useState([])
   const [navOpen, setNavOpen] = useState(false)
+  // Gilt nur für dieses Gerät; ohne Eintrag sind die Farben an
+  const [showColors, setShowColors] = useState(() => localStorage.getItem('itemColors') !== 'off')
   const [adminAuthenticated, setAdminAuthenticated] = useState(false)
   const [staffAuthenticated, setStaffAuthenticated] = useState(null) // null = wird geprüft
   const [pinSet, setPinSet] = useState(true)
@@ -378,6 +381,12 @@ function StaffApp() {
     setEditingItem(null)
   }
 
+  function toggleColors(next) {
+    setShowColors(next)
+    if (next) localStorage.removeItem('itemColors')
+    else localStorage.setItem('itemColors', 'off')
+  }
+
   function changeView(v) {
     setView(v)
     setNavOpen(false)
@@ -425,8 +434,8 @@ function StaffApp() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             {waiter && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 16, whiteSpace: 'nowrap' }}>
-                <span className="muted" style={{ fontSize: 12 }}>Bedienung:</span>
-                <strong>{waiter}</strong>
+                <span className="muted waiter-label" style={{ fontSize: 12 }}>Bedienung:</span>
+                <strong className="waiter-name">{waiter}</strong>
                 <button className="btn btn-ghost btn-sm" onClick={changeWaiter} title="Namen ändern">✏️</button>
               </div>
             )}
@@ -444,6 +453,14 @@ function StaffApp() {
             <button className={`tab ${view==='service'?'active':''}`} onClick={() => changeView('service')}>Bezahlen</button>
             <button className={`tab ${view==='kitchen'?'active':''}`} onClick={() => changeView('kitchen')}>Küche</button>
             <button className={`tab ${view==='admin'?'active':''}`} onClick={() => changeView('admin')}>Admin</button>
+            <label className="switch-row nav-switch" title="Eigene Farben der Artikel auf diesem Gerät anzeigen">
+              <i className="fa-solid fa-palette" aria-hidden="true" />
+              <span className="nav-switch-text">Artikelfarben</span>
+              <span className="switch">
+                <input type="checkbox" aria-label="Artikelfarben" checked={showColors} onChange={e => toggleColors(e.target.checked)} />
+                <span className="slider" />
+              </span>
+            </label>
           </nav>
         </div>
       </header>
@@ -454,7 +471,7 @@ function StaffApp() {
               <div>
                 <TableHeaderChip value={table} onChange={changeTable} />
                 <div className="layout">
-                  <MenuGrid menu={menu} onAddItem={addItem} />
+                  <MenuGrid menu={menu} onAddItem={addItem} showColors={showColors} />
                   <Cart items={cart} onRemove={removeItem} onEditNotes={startEditNotes} onSubmit={submitOrder} table={table} />
                 </div>
               </div>
