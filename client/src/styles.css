@@ -225,6 +225,7 @@ label { color: var(--muted) }
 .total { font-weight:800; margin-top:8px; font-size: 1.1rem }
 .ticket { margin-bottom:10px; padding:12px; border-radius:12px; background: linear-gradient(180deg, var(--card), var(--surface)); border:1px solid rgba(255,255,255,0.06) }
 .ticket ul { margin: 8px 0 0 0 }
+.ticket-note { font-size:0.85em; margin-top:2px }
 
 /* Lists */
 .panel ul { list-style: none; padding: 0; margin: 0 }

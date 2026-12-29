@@ -1,12 +1,25 @@
 // Auswahl eines Produkts, z. B. Käse und Lachs. Die Namen stehen mit Komma
 // getrennt in items.note_options, eigene Preise als JSON in items.option_prices.
 // Hat ein Eintrag einen eigenen Preis, bestimmt genau eine Auswahl den Preis und
-// gehört zum Namen („Brötchen Lachs“). Sonst sind es Notizen, auch mehrere.
+// steht in order_items.variant. Sonst gehen auch mehrere, sie stehen in
+// order_items.notes. Angezeigt wird die Auswahl immer im Namen, siehe orderedLine.
 const { InputError, splitOptions } = require('./orderInput');
 
-// Name einer bestellten Position für Bon, Küche, Bezahlen, Berichte und SPOCK2.
-// SPOCK2 druckt ihn unverändert. Erwartet items i und order_items oi.
+// Name einer bestellten Position in Berichten: nur eine Auswahl mit eigenem Preis
+// zählt getrennt. Erwartet items i und order_items oi.
 const ORDERED_NAME_SQL = "i.name || COALESCE(' ' || oi.variant, '')";
+
+// Name und Notizen einer bestellten Position für Bon, Küche, Bezahlen und SPOCK2.
+// Die Auswahl steht immer im Namen („Pommes Ketchup“), nur freier Text bleibt
+// Notiz. SPOCK2 druckt beides unverändert.
+function orderedLine(name, variant, notes, noteOptions) {
+  if (variant) return { name: `${name} ${variant}`, notes };
+  const options = splitOptions(noteOptions);
+  const parts = splitOptions(notes);
+  const chosen = parts.filter(p => options.includes(p));
+  if (!chosen.length) return { name, notes };
+  return { name: `${name} ${chosen.join(', ')}`, notes: parts.filter(p => !options.includes(p)).join(', ') };
+}
 
 function readPrices(item) {
   const prices = item.option_prices ? JSON.parse(item.option_prices) : {};
@@ -55,7 +68,7 @@ function textToChoices(text) {
   return { noteOptions, optionPrices: pricesToDb(noteOptions, prices) };
 }
 
-// Prüft die Auswahl einer Bestellposition und liefert Name und Preis
+// Prüft die Auswahl einer Bestellposition und liefert Preis und Anzeige
 function resolveChoice(item, variantName, notes, optionRequired) {
   const variants = itemVariants(item);
   if (variants.length === 0) {
@@ -65,13 +78,13 @@ function resolveChoice(item, variantName, notes, optionRequired) {
     if (options.length && !splitOptions(notes).some(n => options.includes(n))) {
       throw new InputError(`Bitte bei „${item.name}“ eine Option auswählen: ${options.join(', ')}`);
     }
-    return { name: item.name, price: item.price, variant: null };
+    return { price: item.price, variant: null, line: orderedLine(item.name, null, notes, item.note_options) };
   }
   const names = variants.map(v => v.name).join(', ');
   if (!variantName) throw new InputError(`Bitte bei „${item.name}“ etwas auswählen: ${names}. Fehlt die Auswahl, bitte die Seite neu laden.`);
   const variant = variants.find(v => v.name === variantName);
   if (!variant) throw new InputError(`„${item.name} ${variantName}“ gibt es nicht mehr. Bitte neu auswählen: ${names}`);
-  return { name: `${item.name} ${variant.name}`, price: variant.price, variant: variant.name };
+  return { price: variant.price, variant: variant.name, line: orderedLine(item.name, variant.name, notes) };
 }
 
-module.exports = { ORDERED_NAME_SQL, choicesToText, itemVariants, pricesToDb, readPrices, resolveChoice, textToChoices };
+module.exports = { ORDERED_NAME_SQL, choicesToText, itemVariants, orderedLine, pricesToDb, readPrices, resolveChoice, textToChoices };

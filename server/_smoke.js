@@ -277,6 +277,15 @@ async function main() {
     check('order with note only rejected (400)', await orderOption(optItem, 'ohne Salz') === 400);
     check('guest order without option rejected (400)', await orderOption(optItem, '', { guest: true, customerName: 'SmokeTest' }) === 400);
     check('order with option and note accepted', await orderOption(optItem, 'Mayo, ohne Salz') === 200);
+    check('several options accepted', await orderOption(optItem, 'Ketchup, Mayo') === 200);
+    const optLines = (list) => optOrders.slice(-2).map(id => list.find(i => i.order_id === id)).map(i => `${i.name}|${i.notes}`).join(';');
+    const optExpected = 'Smoke Pommes Mayo|ohne Salz;Smoke Pommes Ketchup, Mayo|';
+    const optFeed = (await (await fetch(base + '/api/orders?status=open')).json()).flatMap(o => o.items);
+    check('SPOCK2 feed names options without own prices', optLines(optFeed) === optExpected, optLines(optFeed));
+    const optUnpaid = await (await fetch(base + `/api/tables/${encodeURIComponent(firstTable.number)}/items`)).json();
+    check('payment names options without own prices', optLines(optUnpaid) === optExpected, optLines(optUnpaid));
+    const optSold = (await (await fetch(base + '/api/admin/reports/items')).json()).filter(i => i.item_id === optItem).map(i => i.name).join();
+    check('report does not split options without own prices', optSold === 'Smoke Pommes', optSold);
     await fetch(base + `/api/admin/items/${optItem}`, { method: 'PUT', headers: auth, body: JSON.stringify({ name: 'Smoke Pommes', price: 1, available: 1, note_options: ' , ' }) });
     check('item without options needs none', await orderOption(optItem, '') === 200);
     await saveSettings({ optionRequired: optBefore, guestOrderingEnabled: false });

@@ -23,6 +23,21 @@ export async function staffFetch(url, options) {
   return res
 }
 
+// Optionen und Notizen stehen in der Bestellung gemeinsam als Text, z. B. „Ketchup, extra scharf“
+export function splitNotes(text) {
+  return (text || '').split(',').map(s => s.trim()).filter(Boolean)
+}
+
+// Anzeige im Warenkorb wie auf dem Bon (orderedLine in server/itemChoices.js):
+// Die Auswahl steht im Namen, nur freier Text darunter
+export function cartLine({ name, variant, notes, noteOptions = [] }) {
+  if (variant) return { name: `${name} ${variant}`, notes }
+  const parts = splitNotes(notes)
+  const chosen = parts.filter(p => noteOptions.includes(p))
+  if (!chosen.length) return { name, notes }
+  return { name: `${name} ${chosen.join(', ')}`, notes: parts.filter(p => !noteOptions.includes(p)).join(', ') }
+}
+
 // „ab“, sobald die Auswahl verschieden viel kostet
 export function priceLabel(item) {
   const prices = (item.variants || []).map(v => v.price)

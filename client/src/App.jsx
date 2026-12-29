@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import logo from './bildmarke.png'
 import Admin from './Admin'
 import { LegalLinks, PrivacyPage } from './Legal'
-import { pickTextColor, priceLabel, staffFetch } from './shared'
+import { cartLine, pickTextColor, priceLabel, splitNotes, staffFetch } from './shared'
 
 function WaiterLoginModal({ onWaiterSet }) {
   const [name, setName] = useState('')
@@ -224,9 +224,9 @@ function Cart({ items, onRemove, onSubmit, onEditNotes, table }) {
         {items.map((it, idx) => (
           <li key={idx}>
             <div style={{flex:1}}>
-              {it.qty}× {it.name}{it.variant && ' ' + it.variant}
+              {it.qty}× {cartLine(it).name}
               <div className="muted" style={{fontSize:12,marginTop:2}}>{(it.price * it.qty).toFixed(2)}€</div>
-              {it.notes && <div className="muted" style={{fontSize:12,marginTop:2}}>{it.notes}</div>}
+              {cartLine(it).notes && <div className="muted" style={{fontSize:12,marginTop:2}}>{cartLine(it).notes}</div>}
             </div>
             <div style={{display:'flex',gap:4}}>
               <button className="btn btn-ghost btn-sm" onClick={() => onEditNotes(idx)} title="Notizen bearbeiten">✏️</button>
@@ -518,11 +518,6 @@ function StaffApp() {
   )
 }
 
-// Optionen und Notizen stehen in der Bestellung gemeinsam als Text, z. B. „Ketchup, extra scharf“
-function splitNotes(text) {
-  return (text || '').split(',').map(s => s.trim()).filter(Boolean)
-}
-
 function EditNotesModal({ item, menu, optionRequired, onCancel, onSave }) {
   // Aus dem aktuellen Menü, falls sich die Optionen seit dem Antippen geändert haben
   const current = menu.flatMap(c => c.items).find(it => it.id === item.id)
@@ -636,7 +631,10 @@ function Kitchen() {
                 <ul>
                   {catItems && catItems.map(it => (
                     <li key={it.id}>
-                      {it.qty}× {it.name} {it.notes ? <small>({it.notes})</small> : null}
+                      <div>
+                        {it.qty}× {it.name}
+                        {it.notes && <div className="ticket-note">→ {it.notes}</div>}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -876,9 +874,9 @@ function GuestOrder({ tableNumber }) {
                   {cart.map((it, idx) => (
                     <li key={idx}>
                       <div style={{ flex: 1 }}>
-                        {it.qty}× {it.name}{it.variant && ' ' + it.variant}
+                        {it.qty}× {cartLine(it).name}
                         <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{(it.price * it.qty).toFixed(2)}€</div>
-                        {it.notes && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{it.notes}</div>}
+                        {cartLine(it).notes && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{cartLine(it).notes}</div>}
                       </div>
                       <div style={{ display: 'flex', gap: 4 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => startEditNotes(idx)} title="Notizen">✏️</button>
