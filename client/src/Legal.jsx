@@ -72,10 +72,11 @@ export function PrivacyPage() {
           <p>Bedienungen geben einen Namen ein. Er wird im Browser des Geräts gespeichert und mit jeder Bestellung an RIKER übertragen, damit Küche und Kasse Rückfragen zuordnen können. Er steht auf dem Bon und in den Auswertungen der Kasse. Rechtsgrundlage ist unser berechtigtes Interesse an einem geordneten Ablauf (Art. 6 Abs. 1 Buchst. f DSGVO).</p>
 
           <h2>Cookies und Speicher im Browser</h2>
-          <p>Wer nur als Gast bestellt, bekommt von RIKER kein Cookie. Gespeichert wird nur, was für die Kasse technisch nötig ist:</p>
+          <p>Wer nur als Gast bestellt, bekommt von RIKER kein Cookie. Gespeichert wird nur, was für die Kasse technisch nötig ist oder was Bedienungen selbst einstellen:</p>
           <ul>
             <li><strong>connect.sid</strong> (Cookie): hält die Anmeldung von Bedienungen und Administratoren. Es entsteht erst beim Anmelden und gilt 90 Tage bei Anmeldung mit PIN und 7 Tage bei Anmeldung mit Admin-Passwort.</li>
             <li><strong>waiter</strong> (lokaler Speicher): der Name der Bedienung. Er bleibt auf dem Gerät, bis er geändert oder der Browser-Speicher gelöscht wird.</li>
+            <li><strong>itemColors</strong> (lokaler Speicher): merkt sich nur, dass eine Bedienung die Artikelfarben auf dem Gerät ausgeschaltet hat. Wird beim Einschalten gelöscht.</li>
           </ul>
           <p>Eine Einwilligung ist dafür nicht nötig (§ 25 Abs. 2 Nr. 2 TDDDG). RIKER verwendet kein Tracking, keine Werbung und keine Inhalte von fremden Servern.</p>
 
