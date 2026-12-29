@@ -35,7 +35,8 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - „Abmelden“ meldet das Gerät ganz ab, danach ist wieder PIN oder Admin-Passwort nötig
 - Übersicht mit Live-Kennzahlen (Umsatz bezahlt/gesamt/offen, offene Bestellungen) und Grafiken: Umsatzverlauf (kumuliert), Top-Artikel — Auto-Refresh alle 15 s
 - Stammdaten: Kategorien, Produkte (inkl. Notizoptionen und Button-Farbe), Tische
-- Tische: Einzeln oder als Bereich anlegen (z. B. „1-30")
+- Tische: Einzeln oder als Bereich anlegen (z. B. „1-30"). Tische mit Namen (z. B. „Theke“) stehen wahlweise vor oder nach den Nummern
+- Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Gäste-Bestellungen sind nur bei „Alle Bestellungen“ dabei
 - Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
 - Gäste-Bestellung (experimentell) per Schalter aktivieren/deaktivieren
@@ -166,7 +167,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 
 #### Menü & Bestellungen
 - GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel)
-- POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`
+- POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`, Antwort `{ id, total, paid }` (`paid`: automatisch als bezahlt markiert)
   - `qty` ganzzahlig, höchstens 100 Positionen und 999 Stück pro Bestellung (Gäste: 50 Stück), Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
   - Gast-Bestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Gäste-Bestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
@@ -190,7 +191,7 @@ Ohne `auto` schließt eine Bestellung, wenn jede Station, die sie gedruckt hat, 
 Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim Admin-Reset mit gelöscht.
 
 #### Tisch-Service (Bezahlen)
-- GET `/api/tables` — verfügbare Tische
+- GET `/api/tables` — verfügbare Tische, fertig sortiert
 - GET `/api/settings` — öffentliche Feature-Flags, z. B. `{ guestOrderingEnabled }`
 - GET `/api/legal` — Impressum-Link und Angaben der Datenschutzseite, öffentlich: `{ imprintUrl, controller, hosting, retention }`
 - GET `/api/tables/:number/items` — offene Einheiten eines Tisches (qty expandiert)
@@ -212,6 +213,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - GET/POST/PUT/DELETE `/api/admin/items` — Produkte verwalten (inkl. `note_options`)
 - GET/POST/PUT/DELETE `/api/admin/tables` — Tische verwalten
   - POST mit `range: "1-30"` legt mehrere Tische auf einmal an
+  - PUT `/api/admin/tables/:id` mit `{ number }` und/oder `{ autoPaid: boolean }`
 
 #### Admin Export/Import
 - GET `/api/admin/export-products?mode=template|current` — Excel als Vorlage oder mit aktuellen Produkten herunterladen
@@ -227,7 +229,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - GET `/api/admin/reports/orders?date=YYYY-MM-DD` — Bestellungen für einen Tag
 - GET `/api/admin/reports/items?date=YYYY-MM-DD` — Verkaufte Artikel (gesamt + bezahlt)
 - GET `/api/admin/reports/timeseries?bucket=<min>` — Umsatzverlauf (Zeitreihe, kumuliert) für die Dashboard-Grafiken
-- GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean }`
+- GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean, tableNamesPosition: "before" | "after", autoPaidAll: boolean }`
 - POST `/api/admin/legal` — Angaben für Impressum und Datenschutz speichern (nur mitgeschickte Felder, Felder wie `/api/legal`)
 - POST `/api/admin/reset` — Kasse auf Null (löscht alle Bestellungen + Bons)
 
@@ -242,6 +244,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2026‑02: Kellnernamen auf Bons; Notizoptionen für Artikel; Kategorien-Gruppierung in Menü/Küche; Excel-Import/Export für Produkte; Tisch-Bereichsanlage (z. B. „1-30")
 - 2026‑12: Absicherung für den Produktivbetrieb (Admin-Passwort als Hash, Login-Bremse, geprüfte Bestellungen, Container ohne root); Berichte rechnen mit dem Preis zum Bestellzeitpunkt
 - 2026‑12: Admin-Bereich neu aufgeteilt, mit Abmelden und einem Dialog zum Bearbeiten von Produkten
+- 2026‑12: Tische mit Namen wahlweise vor oder nach den Nummern einsortieren; Bestellungen einzelner Tische oder alle automatisch als bezahlt markieren
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 

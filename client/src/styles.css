@@ -310,7 +310,7 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .segments button.active { background:#334155; color:#fff }
 
 .list-toolbar { display:flex; gap:8px; margin-bottom:10px }
-.list-toolbar input { flex:1; min-width:0 }
+.list-toolbar input, .list-toolbar select { flex:1; min-width:0 }
 .list-toolbar .btn { white-space:nowrap }
 
 .action-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 0; border-bottom:1px solid rgba(255,255,255,0.06) }
@@ -336,6 +336,14 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .color-row { display:flex; align-items:center; gap:10px }
 .color-preview { flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 
+.warning-box { display:flex; gap:10px; padding:12px 14px; margin:0 0 14px; border-radius:10px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); font-size:14px }
+.warning-box i { color:var(--warning); margin-top:3px }
+.warning-box.active { margin:12px 0 0; background:rgba(239,68,68,0.15); border-color:rgba(239,68,68,0.5) }
+.warning-box.active i { color:#fca5a5 }
+.auto-paid-all { margin-top:16px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.06) }
+
+.table-sort { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:14px }
+.table-sort select { width:auto }
 .table-chips { display:grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap:8px }
 .table-chip-admin { display:flex; align-items:center; justify-content:space-between; padding-left:14px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08) }
 .table-chip-admin button { width:42px; height:42px; border:none; background:transparent; color:var(--muted); cursor:pointer }

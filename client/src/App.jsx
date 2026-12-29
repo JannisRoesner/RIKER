@@ -126,10 +126,9 @@ function LoginDialog({ onSuccess, adminOnly = false, pinSet = true }) {
 function InlineTableGrid({ tables, value, onSelect, title = 'Tisch wählen', subtitle = 'Tippe auf einen Tisch, um direkt zu bestellen.' }) {
   const [page, setPage] = useState(0)
   const pageSize = 40
-  const sorted = [...tables].sort((a, b) => (parseInt(a.number, 10) || 0) - (parseInt(b.number, 10) || 0))
-  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
+  const totalPages = Math.max(1, Math.ceil(tables.length / pageSize))
   const currentPage = Math.min(page, totalPages - 1)
-  const slice = sorted.slice(currentPage * pageSize, currentPage * pageSize + pageSize)
+  const slice = tables.slice(currentPage * pageSize, currentPage * pageSize + pageSize)
 
   return (
     <div className="panel">
@@ -281,9 +280,11 @@ function StaffApp() {
     return () => window.removeEventListener('riker-session-expired', onExpired)
   }, [])
 
+  // Bei jedem Wechsel auf „Bestellen“ neu laden, damit Änderungen aus dem Admin-Bereich ankommen
   useEffect(() => {
-    if (staffAuthenticated) staffFetch('api/tables').then(r=>r.json()).then(setTables).catch(() => {})
-  }, [staffAuthenticated])
+    if (!staffAuthenticated || view !== 'order') return
+    staffFetch('api/tables').then(r => r.ok ? r.json() : Promise.reject()).then(setTables).catch(() => {})
+  }, [staffAuthenticated, view])
 
   function applyLogin(status) {
     setAdminAuthenticated(!!status.authenticated)
@@ -394,7 +395,7 @@ function StaffApp() {
     const res = await staffFetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) { alert(data.error || 'Bestellung fehlgeschlagen'); return }
-    alert('Bestellung gesendet — Nr. ' + data.id + '\nSumme: ' + data.total.toFixed(2) + '€')
+    alert('Bestellung gesendet — Nr. ' + data.id + '\nSumme: ' + data.total.toFixed(2) + '€' + (data.paid ? '\n\nAutomatisch als bezahlt markiert. Bitte jetzt kassieren!' : ''))
     setCart([])
     // Nach dem Abschicken Tisch automatisch leeren
     setTable('')

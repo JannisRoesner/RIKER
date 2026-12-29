@@ -38,6 +38,16 @@ function writePrintFile(filename, text) {
   }
 }
 
+// Nummern aufsteigend (2 vor 10, 12a nach 12). Tische ohne führende Ziffer, z. B.
+// „Theke“, stehen je nach Einstellung geschlossen davor oder dahinter.
+const tableCollator = new Intl.Collator('de', { numeric: true });
+
+function sortTables(rows, namesPosition) {
+  const isName = t => !/^\s*\d/.test(t.number);
+  const nameFirst = namesPosition === 'after' ? 1 : -1;
+  return rows.sort((a, b) => (isName(a) - isName(b)) * nameFirst || tableCollator.compare(a.number, b.number));
+}
+
 const PRICE_LIST_FONT = 'Calibri';
 
 function generatedStamp(d = new Date()) {
@@ -210,6 +220,13 @@ async function start() {
     }
   } catch (err) {
     console.warn('Migration check failed:', err.message || err);
+  }
+
+  // Migration: Tische, deren Bestellungen sofort als bezahlt gelten (z. B. Theke)
+  const tableCols = await db.all("PRAGMA table_info('tables')");
+  if (!tableCols.find(c => c.name === 'auto_paid')) {
+    await db.run('ALTER TABLE tables ADD COLUMN auto_paid INTEGER DEFAULT 0');
+    console.log('Migration: added auto_paid column to tables');
   }
 
   // Migration: Preis zum Zeitpunkt der Bestellung. Alte Positionen (NULL) rechnen
@@ -456,9 +473,14 @@ async function start() {
         resolvedWaiter = `GAST ${name}`;
       }
 
-      const { orderId, total } = await withTransaction(async (tx) => {
-        const table = await tx.get('SELECT id FROM tables WHERE number = ?', tableNumber);
+      const { orderId, total, paid } = await withTransaction(async (tx) => {
+        const table = await tx.get('SELECT id, auto_paid FROM tables WHERE number = ?', tableNumber);
         if (!table) throw new InputError(`Tisch ${tableNumber} gibt es nicht`);
+
+        // Automatisch bezahlt sind nur die Positionen. Die Bestellung bleibt "open",
+        // sonst würde sie in der Küche und bei SPOCK2 fehlen. Bei Gästen kassiert
+        // niemand direkt, für sie gilt daher nur die Einstellung für alle.
+        const autoPaid = await security.getSetting(tx, 'auto_paid_all') === '1' || (!isGuest && table.auto_paid === 1);
 
         // calculate total from items referencing menu price
         let sum = 0;
@@ -472,9 +494,9 @@ async function start() {
 
         const result = await tx.run('INSERT INTO orders (table_number, waiter, total, status, created_at, is_guest, customer_name) VALUES (?,?,?,?,datetime(\'now\'),?,?)', [tableNumber, resolvedWaiter, sum, 'open', isGuest, resolvedCustomerName]);
         for (const it of items) {
-          await tx.run('INSERT INTO order_items (order_id, item_id, qty, notes, unit_price) VALUES (?,?,?,?,?)', [result.lastID, it.id, it.qty, it.notes, it.price]);
+          await tx.run('INSERT INTO order_items (order_id, item_id, qty, notes, unit_price, paid) VALUES (?,?,?,?,?,?)', [result.lastID, it.id, it.qty, it.notes, it.price, autoPaid ? 1 : 0]);
         }
-        return { orderId: result.lastID, total: sum };
+        return { orderId: result.lastID, total: sum, paid: autoPaid };
       });
 
       // print bon
@@ -498,7 +520,7 @@ async function start() {
 
       writePrintFile(filename, lines.join('\n'));
 
-      res.json({ id: orderId, total });
+      res.json({ id: orderId, total, paid });
     } catch (err) {
       if (err instanceof InputError) return res.status(400).json({ error: err.message });
       console.error(err);
@@ -531,6 +553,12 @@ async function start() {
     );
   }
 
+  // Endstatus einer erledigten Bestellung: "paid", wenn alle Positionen schon
+  // bezahlt sind (automatisch bezahlt), sonst "complete".
+  const FINISHED_STATUS = `CASE WHEN EXISTS (
+    SELECT 1 FROM order_items oi WHERE oi.order_id = orders.id AND COALESCE(oi.paid, 0) = 0
+  ) THEN 'complete' ELSE 'paid' END`;
+
   // Schließt eine offene Bestellung, sobald jede beteiligte Station fertig ist.
   // Manuell (ohne auto): beteiligt ist jede Station mit Eintrag; fertig heißt
   // erledigt, wer gedruckt hat, muss also auch erledigen.
@@ -557,7 +585,7 @@ async function start() {
       const done = !!row && (!!row.completed_at || (auto && !!row.printed_at));
       if (!done) return order.status;
     }
-    await db.run("UPDATE orders SET status = 'complete' WHERE id = ? AND status = 'open'", orderId);
+    await db.run(`UPDATE orders SET status = ${FINISHED_STATUS} WHERE id = ? AND status = 'open'`, orderId);
     return 'complete';
   }
 
@@ -619,11 +647,18 @@ async function start() {
     res.json(rows);
   });
 
+  async function tableNamesPosition() {
+    return await security.getSetting(db, 'table_names_position') === 'after' ? 'after' : 'before';
+  }
+
+  async function listTables() {
+    return sortTables(await db.all('SELECT * FROM tables'), await tableNamesPosition());
+  }
+
   // Table selection (Bestellen + Bezahlen)
   app.get('/api/tables', requireStaff, async (req, res) => {
     try {
-      const rows = await db.all('SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC, number ASC');
-      res.json(rows);
+      res.json(await listTables());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -734,8 +769,7 @@ async function start() {
 
   app.get('/api/admin/tables', async (req, res) => {
     try {
-      const rows = await db.all('SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC, number ASC');
-      res.json(rows);
+      res.json(await listTables());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -771,8 +805,11 @@ async function start() {
   });
 
   app.put('/api/admin/tables/:id', async (req, res) => {
-    const id = req.params.id; const { number } = req.body;
-    await db.run('UPDATE tables SET number = ? WHERE id = ?', [number, id]);
+    const id = req.params.id; const { number, autoPaid } = req.body || {};
+    if (autoPaid !== undefined && typeof autoPaid !== 'boolean') return res.status(400).json({ error: 'autoPaid muss true oder false sein' });
+    if (number === undefined && autoPaid === undefined) return res.status(400).json({ error: 'number or autoPaid required' });
+    if (number !== undefined) await db.run('UPDATE tables SET number = ? WHERE id = ?', [number, id]);
+    if (autoPaid !== undefined) await db.run('UPDATE tables SET auto_paid = ? WHERE id = ?', [autoPaid ? 1 : 0, id]);
     res.json({ ok: true });
   });
 
@@ -846,7 +883,7 @@ async function start() {
     const parsed = parseStation(req.body && req.body.station);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     if (!parsed.station) {
-      await db.run('UPDATE orders SET status = ? WHERE id = ?', 'complete', id);
+      await db.run(`UPDATE orders SET status = ${FINISHED_STATUS} WHERE id = ?`, id);
       return res.json({ ok: true, status: 'complete' });
     }
     try {
@@ -1205,10 +1242,17 @@ async function start() {
   });
 
   // Admin: read/update app settings (feature flags)
+  async function adminSettings() {
+    return {
+      guestOrderingEnabled: await security.getSetting(db, 'guest_ordering_enabled') === '1',
+      tableNamesPosition: await tableNamesPosition(),
+      autoPaidAll: await security.getSetting(db, 'auto_paid_all') === '1'
+    };
+  }
+
   app.get('/api/admin/settings', async (req, res) => {
     try {
-      const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
-      res.json({ guestOrderingEnabled: row ? row.value === '1' : false });
+      res.json(await adminSettings());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -1216,15 +1260,22 @@ async function start() {
 
   app.post('/api/admin/settings', async (req, res) => {
     try {
-      const { guestOrderingEnabled } = req.body || {};
+      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll } = req.body || {};
+      if (namesPosition !== undefined && namesPosition !== 'before' && namesPosition !== 'after') {
+        return res.status(400).json({ error: 'tableNamesPosition muss before oder after sein' });
+      }
+      if (autoPaidAll !== undefined && typeof autoPaidAll !== 'boolean') {
+        return res.status(400).json({ error: 'autoPaidAll muss true oder false sein' });
+      }
       if (typeof guestOrderingEnabled === 'boolean') {
         await db.run(
           'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
           ['guest_ordering_enabled', guestOrderingEnabled ? '1' : '0']
         );
       }
-      const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
-      res.json({ guestOrderingEnabled: row ? row.value === '1' : false });
+      if (autoPaidAll !== undefined) await security.setSetting(db, 'auto_paid_all', autoPaidAll ? '1' : '0');
+      if (namesPosition) await security.setSetting(db, 'table_names_position', namesPosition);
+      res.json(await adminSettings());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }

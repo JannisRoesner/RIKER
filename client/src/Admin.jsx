@@ -367,8 +367,11 @@ function TablesSection() {
   const [tables, setTables] = useState(null)
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
+  const [settings, setSettings] = useState(null) // null = noch nicht geladen
 
-  useEffect(() => { run(() => {}) }, [])
+  useEffect(() => {
+    run(async () => setSettings(await send('api/admin/settings', 'GET')))
+  }, [])
 
   async function run(action) {
     setError('')
@@ -392,17 +395,34 @@ function TablesSection() {
     if (await run(() => send('api/admin/tables', 'POST', range ? { range: `${range[1]}-${range[2]}` } : { number: value }))) setInput('')
   }
 
+  function saveSettings(change) {
+    return run(async () => setSettings(await send('api/admin/settings', 'POST', change)))
+  }
+
+  function setAutoPaid(id, autoPaid) {
+    return run(() => send('api/admin/tables/' + id, 'PUT', { autoPaid }))
+  }
+
   function remove(t) {
     if (confirm(`Tisch ${t.number} löschen?`)) run(() => send('api/admin/tables/' + t.id, 'DELETE'))
   }
 
   return (
+    <>
     <div className="panel">
       <h2>Tische {tables && <span className="badge">{tables.length}</span>}</h2>
       <form className="list-toolbar" onSubmit={add}>
         <input placeholder="Tischnummer oder Bereich, z. B. 1-30" aria-label="Tischnummer oder Bereich" value={input} onChange={e => setInput(e.target.value)} />
         <button type="submit" className="btn btn-primary" disabled={!input.trim()}>Hinzufügen</button>
       </form>
+      <label className="table-sort">
+        <span>Tische mit Namen, z. B. Theke</span>
+        <select value={settings?.tableNamesPosition || ''} disabled={!settings} onChange={e => saveSettings({ tableNamesPosition: e.target.value })}>
+          {!settings && <option value="">Wird geladen…</option>}
+          <option value="before">vor den Nummern</option>
+          <option value="after">nach den Nummern</option>
+        </select>
+      </label>
       {error && <p className="form-error" role="alert">{error}</p>}
       {tables?.length === 0 && <p className="muted">Noch keine Tische.</p>}
       <div className="table-chips">
@@ -415,6 +435,79 @@ function TablesSection() {
           </div>
         ))}
       </div>
+    </div>
+    <AutoPaidPanel tables={tables || []} allPaid={settings?.autoPaidAll} onTable={setAutoPaid} onAll={next => saveSettings({ autoPaidAll: next })} />
+    </>
+  )
+}
+
+const AUTO_PAID_WARNING = 'Offene Beträge erscheinen dann nicht mehr unter „Bezahlen“. Wer nicht sofort kassiert, dem fehlt das Geld in der Kasse. Zurücknehmen lässt sich „bezahlt“ nicht.'
+
+function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
+  const [selected, setSelected] = useState('')
+  const [busy, setBusy] = useState(false)
+  const active = tables.filter(t => t.auto_paid)
+  const available = tables.filter(t => !t.auto_paid)
+
+  async function save(action) {
+    setBusy(true)
+    await action()
+    setBusy(false)
+  }
+
+  async function add(e) {
+    e.preventDefault()
+    const table = available.find(t => String(t.id) === selected)
+    if (!table || !confirm(`Neue Bestellungen für Tisch ${table.number} sofort als bezahlt markieren?\n\n${AUTO_PAID_WARNING}`)) return
+    await save(() => onTable(table.id, true))
+    setSelected('')
+  }
+
+  function toggleAll(next) {
+    if (next && !confirm(`Wirklich ALLE neuen Bestellungen sofort als bezahlt markieren, an jedem Tisch, auch von Kellnern und Gästen?\n\n${AUTO_PAID_WARNING}`)) return
+    save(() => onAll(next))
+  }
+
+  return (
+    <div className="panel">
+      <h2>Automatisch bezahlt</h2>
+      <p className="muted" style={{ marginTop: 0 }}>Für Tische, an denen sofort kassiert wird, z. B. Theke. Küche und SPOCK2 bekommen die Bestellungen wie gewohnt.</p>
+      <div className="warning-box" role="note">
+        <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
+        <span><strong>Vorsicht:</strong> {AUTO_PAID_WARNING}</span>
+      </div>
+      <form className="list-toolbar" onSubmit={add}>
+        <select aria-label="Tisch für automatisches Bezahlen" value={selected} disabled={busy || !available.length} onChange={e => setSelected(e.target.value)}>
+          <option value="">Tisch wählen…</option>
+          {available.map(t => <option key={t.id} value={t.id}>{t.number}</option>)}
+        </select>
+        <button type="submit" className="btn btn-primary" disabled={busy || !selected}>Hinzufügen</button>
+      </form>
+      {active.length === 0 && <p className="muted">Noch kein Tisch ausgewählt.</p>}
+      <div className="table-chips">
+        {active.map(t => (
+          <div key={t.id} className="table-chip-admin">
+            <strong>{t.number}</strong>
+            <button disabled={busy} onClick={() => save(() => onTable(t.id, false))} aria-label={`Tisch ${t.number} nicht mehr automatisch bezahlt`} title="Entfernen">
+              <i className="fa-solid fa-xmark" aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <p className="muted hint">Gäste-Bestellungen an diesen Tischen bleiben offen, weil dabei niemand kassiert.</p>
+      <label className="switch-row auto-paid-all">
+        <span className="switch">
+          <input type="checkbox" checked={!!allPaid} disabled={allPaid === undefined || busy} onChange={e => toggleAll(e.target.checked)} />
+          <span className="slider" />
+        </span>
+        <span>Alle Bestellungen automatisch bezahlt</span>
+      </label>
+      {allPaid && (
+        <div className="warning-box active" role="alert">
+          <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
+          <span><strong>Eingeschaltet:</strong> Jede neue Bestellung gilt sofort als bezahlt, an jedem Tisch, auch von Kellnern und Gästen.</span>
+        </div>
+      )}
     </div>
   )
 }
