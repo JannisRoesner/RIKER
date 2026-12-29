@@ -461,7 +461,7 @@ async function start() {
       if (guest) {
         const setting = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
         if (!setting || setting.value !== '1') {
-          return res.status(403).json({ error: 'Gäste-Bestellung ist deaktiviert' });
+          return res.status(403).json({ error: 'Selbstbestellung ist deaktiviert' });
         }
         if (!isStaff(req) && guestOrderLimiter.take(security.clientKey(req.ip))) {
           return res.status(429).json({ error: 'Zu viele Bestellungen. Bitte wende dich an das Personal.' });

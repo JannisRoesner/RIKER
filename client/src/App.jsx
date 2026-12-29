@@ -793,7 +793,7 @@ function GuestOrder({ tableNumber }) {
         {enabled === false && (
           <div className="panel guest-notice">
             <h2>Bestellung derzeit nicht möglich</h2>
-            <div className="muted">Die Gäste-Bestellung ist momentan nicht aktiviert. Bitte wende dich an das Personal.</div>
+            <div className="muted">Die Selbstbestellung ist momentan nicht aktiviert. Bitte wende dich an das Personal.</div>
           </div>
         )}
 

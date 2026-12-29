@@ -12,10 +12,10 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Vordefinierte Notizoptionen pro Artikel (z. B. „Ketchup, Mayo" für Pommes)
 - „Bestellung abschicken“: legt Order an, erzeugt Bon‑Datei und leert Tisch/Warenkorb
 
-### Gäste-Bestellung (experimentell)
+### Selbstbestellung durch Gäste (experimentell)
 - Gäste öffnen `/<Tischnummer>` (z. B. `/5`) und gelangen zu einer kundenoptimierten Bestellansicht
 - Namenseingabe erforderlich; Bestellungen werden auf dem Bon ausdrücklich als „GAST <Name>" ausgewiesen
-- Im Admin-Bereich per Schalter an-/abschaltbar; bei deaktivierter Funktion werden Gast-Bestellungen serverseitig abgelehnt
+- Im Admin-Bereich per Schalter an-/abschaltbar; bei deaktivierter Funktion werden Selbstbestellungen serverseitig abgelehnt
 
 ### Impressum und Datenschutz
 - `/datenschutz` ist ohne Anmeldung erreichbar und beschreibt, welche Daten RIKER verarbeitet
@@ -36,10 +36,10 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Übersicht mit Live-Kennzahlen (Umsatz bezahlt/gesamt/offen, offene Bestellungen) und Grafiken: Umsatzverlauf (kumuliert), Top-Artikel — Auto-Refresh alle 15 s
 - Stammdaten: Kategorien, Produkte (inkl. Notizoptionen und Button-Farbe), Tische
 - Tische: Einzeln oder als Bereich anlegen (z. B. „1-30"). Tische mit Namen (z. B. „Theke“) stehen wahlweise vor oder nach den Nummern
-- Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Gäste-Bestellungen sind nur bei „Alle Bestellungen“ dabei
+- Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Selbstbestellungen von Gästen sind nur bei „Alle Bestellungen“ dabei
 - Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
-- Gäste-Bestellung (experimentell) per Schalter aktivieren/deaktivieren
+- Selbstbestellung durch Gäste (experimentell) per Schalter aktivieren/deaktivieren
 - Reports (Tagesumsatz bezahlt, Bestellungen, verkaufte Artikel) zusätzlich in separatem Fenster
 - „Kasse auf Null setzen“: löscht Bestellungen und lokale Bon‑Dateien (irreversibel)
 - Passwortschutz: Admin-Bereich erfordert Anmeldung per `ADMIN_PASSWORD`
@@ -98,7 +98,7 @@ docker run --rm -v riker-prints:/prints -v ${PWD}:/backup alpine tar xzf /backup
 
 ### Sicherheit im Betrieb
 
-Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter, Impressum-Link und Datenschutzseite und (falls aktiviert) Gast-Bestellungen erreichbar. Alles andere braucht einen dieser Zugänge:
+Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter, Impressum-Link und Datenschutzseite und (falls aktiviert) Selbstbestellungen von Gästen erreichbar. Alles andere braucht einen dieser Zugänge:
 
 | Zugang | Darf | Einrichten |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 - GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel)
 - POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`, Antwort `{ id, total, paid }` (`paid`: automatisch als bezahlt markiert)
   - `qty` ganzzahlig, höchstens 100 Positionen und 999 Stück pro Bestellung (Gäste: 50 Stück), Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
-  - Gast-Bestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Gäste-Bestellung aktiviert ist; Bon weist „GAST <Name>" aus
+  - Selbstbestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Selbstbestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
 - POST `/api/orders/:id/complete` — Bestellung als erledigt markieren. Mit Body `{ station }` nur für diese Station (siehe unten)
