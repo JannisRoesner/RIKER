@@ -195,6 +195,53 @@ async function main() {
     r = await fetch(base + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1 }], guest: true, customerName: 'Blocked' }) });
     check('guest order rejected when disabled (403)', r.status === 403, `status=${r.status}`);
 
+    // --- Automatisch bezahlt ---
+    const patchTable = (body) => fetch(base + `/api/admin/tables/${firstTable.id}`, { method: 'PUT', headers: auth, body: JSON.stringify(body) });
+    const autoOrders = [];
+    const orderNow = async (extra) => {
+      const o = await (await fetch(base + '/api/orders', { method: 'POST', headers: auth, body: JSON.stringify({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 2 }], ...extra }) })).json();
+      autoOrders.push(o.id);
+      const unpaid = (await db.get('SELECT COUNT(*) AS n FROM order_items WHERE order_id = ? AND COALESCE(paid,0) = 0', o.id)).n;
+      return { ...o, itemsPaid: unpaid === 0 };
+    };
+    const orderStatus = async (id) => (await db.get('SELECT status FROM orders WHERE id = ?', id)).status;
+    const autoBefore = await readSettings();
+    await saveSettings({ autoPaidAll: false, guestOrderingEnabled: true });
+    await patchTable({ autoPaid: false });
+    let o = await orderNow();
+    check('normal order stays unpaid', o.paid === false && !o.itemsPaid);
+    await fetch(base + `/api/orders/${o.id}/complete`, { method: 'POST' });
+    check('unpaid order completes as complete', await orderStatus(o.id) === 'complete');
+    r = await patchTable({ autoPaid: true });
+    check('table auto-paid can be set, number unchanged', r.status === 200 && (await db.get('SELECT number FROM tables WHERE id = ?', firstTable.id)).number === firstTable.number);
+    o = await orderNow();
+    check('auto-paid table: items paid', o.paid === true && o.itemsPaid);
+    const kitchen = await (await fetch(base + '/api/orders?status=open')).json();
+    check('auto-paid order still reaches the kitchen', kitchen.some(x => x.id === o.id));
+    const service = await (await fetch(base + `/api/tables/${encodeURIComponent(firstTable.number)}/items`)).json();
+    check('auto-paid order not in open items', !service.some(x => x.order_id === o.id));
+    r = await fetch(base + `/api/orders/${o.id}/complete`, { method: 'POST' });
+    check('auto-paid order closes as paid', (await r.json()).status === 'complete' && await orderStatus(o.id) === 'paid');
+    o = await orderNow();
+    r = await fetch(base + `/api/orders/${o.id}/complete`, { method: 'POST', headers: auth, body: JSON.stringify({ station: 'smoke_k' }) });
+    check('station closes auto-paid order as paid', (await r.json()).status === 'complete' && await orderStatus(o.id) === 'paid');
+    o = await orderNow({ guest: true, customerName: 'SmokeTest' });
+    check('guest order at auto-paid table stays unpaid', o.paid === false && !o.itemsPaid);
+    await patchTable({ autoPaid: false });
+    await saveSettings({ autoPaidAll: true });
+    o = await orderNow();
+    check('global auto-paid: waiter order paid', o.paid === true && o.itemsPaid);
+    o = await orderNow({ guest: true, customerName: 'SmokeTest' });
+    check('global auto-paid: guest order paid', o.paid === true && o.itemsPaid);
+    check('invalid auto-paid values rejected (400)', (await saveSettings({ autoPaidAll: 'ja' })).status === 400 && (await patchTable({ autoPaid: 1 })).status === 400 && (await patchTable({})).status === 400);
+    await patchTable({ autoPaid: firstTable.auto_paid === 1 });
+    await saveSettings({ autoPaidAll: autoBefore.autoPaidAll, guestOrderingEnabled: false });
+    for (const id of autoOrders) {
+      await db.run('DELETE FROM order_stations WHERE order_id = ?', id);
+      await db.run('DELETE FROM order_items WHERE order_id = ?', id);
+      await db.run('DELETE FROM orders WHERE id = ?', id);
+    }
+
     // --- Input validation ---
     const postOrder = (body) => fetch(base + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const countOrders = async () => (await db.get('SELECT COUNT(*) AS n FROM orders')).n;
