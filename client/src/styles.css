@@ -313,6 +313,16 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .list-toolbar input, .list-toolbar select { flex:1; min-width:0 }
 .list-toolbar .btn { white-space:nowrap }
 
+/* Eingabe mit Knopf: Beschriftung darüber, Meldung direkt darunter */
+.entry-form { margin-bottom:14px }
+.entry-form label { display:block; margin-bottom:6px }
+.entry-form .list-toolbar { margin-bottom:0 }
+.entry-form p { margin:6px 0 0 }
+.entry-form p:empty { display:none }
+.entry-form input[aria-invalid="true"], .list-toolbar select[aria-invalid="true"] { border-color:#f87171; box-shadow:0 0 0 3px rgba(239,68,68,0.3) }
+.form-done { color:#6ee7b7 }
+@media (max-width: 560px) { .entry-form .list-toolbar { flex-direction:column } }
+
 .action-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 0; border-bottom:1px solid rgba(255,255,255,0.06) }
 .action-row:last-child { border-bottom:none; padding-bottom:0 }
 .action-row .muted { font-size:14px; margin-top:2px }

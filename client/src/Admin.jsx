@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { LegalPanel } from './Legal'
 import { pickTextColor, staffFetch } from './shared'
 import {
@@ -286,8 +286,55 @@ function ItemDialog({ item, categories, onClose, onSaved }) {
   )
 }
 
+// Eingabe mit Knopf. Der Knopf bleibt immer antippbar: Fehlt noch etwas, steht
+// der Grund direkt am Feld, statt dass der Knopf nur gesperrt aussieht.
+// onSubmit liefert die Erfolgsmeldung oder wirft einen Fehler.
+function EntryForm({ id, label, button, emptyMessage, clean = v => v, onSubmit, ...inputProps }) {
+  const [value, setValue] = useState('')
+  const [error, setError] = useState('')
+  const [done, setDone] = useState('')
+  const [busy, setBusy] = useState(false)
+  const input = useRef(null)
+
+  async function submit(e) {
+    e.preventDefault()
+    if (busy) return
+    setError('')
+    setDone('')
+    setBusy(true)
+    try {
+      if (!value.trim()) throw new Error(emptyMessage)
+      setDone(await onSubmit(value.trim()) || '')
+      setValue('')
+    } catch (err) {
+      setError(err.message)
+      input.current?.focus()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="entry-form" onSubmit={submit} noValidate>
+      <label htmlFor={id}>{label}</label>
+      <div className="list-toolbar">
+        <input
+          {...inputProps}
+          id={id}
+          ref={input}
+          value={value}
+          aria-invalid={!!error}
+          aria-describedby={`${id}-message`}
+          onChange={e => { setValue(clean(e.target.value)); setError(''); setDone('') }}
+        />
+        <button type="submit" className="btn btn-primary">{button}</button>
+      </div>
+      <p id={`${id}-message`} className={error ? 'form-error' : 'form-done'} role="status">{error || done}</p>
+    </form>
+  )
+}
+
 function CategoryList({ items, categories, onChanged }) {
-  const [name, setName] = useState('')
   const [error, setError] = useState('')
 
   async function run(action) {
@@ -295,16 +342,17 @@ function CategoryList({ items, categories, onChanged }) {
     try {
       await action()
       await onChanged()
-      return true
     } catch (err) {
       setError(err.message)
-      return false
     }
   }
 
-  async function add(e) {
-    e.preventDefault()
-    if (await run(() => send('api/admin/categories', 'POST', { name: name.trim() }))) setName('')
+  async function add(name) {
+    setError('')
+    if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error(`Die Kategorie „${name}“ gibt es schon.`)
+    await send('api/admin/categories', 'POST', { name })
+    await onChanged()
+    return `Kategorie „${name}“ hinzugefügt.`
   }
 
   function rename(c) {
@@ -312,16 +360,22 @@ function CategoryList({ items, categories, onChanged }) {
     if (next && next !== c.name) run(() => send('api/admin/categories/' + c.id, 'PUT', { name: next }))
   }
 
-  function remove(c) {
+  function remove(c, count) {
+    if (count > 0) return setError(`„${c.name}“ enthält noch ${count === 1 ? '1 Produkt' : `${count} Produkte`}. Verschiebe oder lösche sie zuerst.`)
     if (confirm(`Kategorie „${c.name}“ löschen?`)) run(() => send('api/admin/categories/' + c.id, 'DELETE'))
   }
 
   return (
     <>
-      <form className="list-toolbar" onSubmit={add}>
-        <input placeholder="Neue Kategorie" aria-label="Neue Kategorie" value={name} onChange={e => setName(e.target.value)} />
-        <button type="submit" className="btn btn-primary" disabled={!name.trim()}>Hinzufügen</button>
-      </form>
+      <EntryForm
+        id="new-category"
+        label="Name der neuen Kategorie"
+        placeholder="z. B. Spirituosen"
+        button="Kategorie hinzufügen"
+        emptyMessage="Bitte hier zuerst einen Namen eintippen."
+        autoComplete="off"
+        onSubmit={add}
+      />
       {error && <p className="form-error" role="alert">{error}</p>}
       {categories.length === 0 && <p className="muted">Noch keine Kategorien.</p>}
       <ul>
@@ -334,12 +388,11 @@ function CategoryList({ items, categories, onChanged }) {
                 <small className="muted">{count === 1 ? '1 Produkt' : `${count} Produkte`}</small>
               </div>
               <button className="btn btn-ghost btn-sm" onClick={() => rename(c)}>Umbenennen</button>
-              <button className="btn btn-danger-ghost btn-sm" onClick={() => remove(c)} disabled={count > 0} title={count > 0 ? 'Erst die Produkte verschieben oder löschen' : undefined}>Löschen</button>
+              <button className="btn btn-danger-ghost btn-sm" onClick={() => remove(c, count)}>Löschen</button>
             </li>
           )
         })}
       </ul>
-      {categories.length > 0 && <p className="muted hint">Löschen geht nur bei Kategorien ohne Produkte.</p>}
     </>
   )
 }
@@ -365,7 +418,6 @@ function ProductFiles({ onChanged }) {
 
 function TablesSection() {
   const [tables, setTables] = useState(null)
-  const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(null) // null = noch nicht geladen
 
@@ -385,14 +437,17 @@ function TablesSection() {
     }
   }
 
-  async function add(e) {
-    e.preventDefault()
-    const value = input.trim()
+  async function add(value) {
+    setError('')
     const range = value.match(/^(\d+)\s*[-–]\s*(\d+)$/)
-    if (range && Number(range[1]) > Number(range[2])) return setError('Bitte den kleineren Tisch zuerst angeben, z. B. 1-30.')
-    if (range && range[2] - range[1] >= 1000) return setError('Es gehen höchstens 1000 Tische auf einmal.')
-    if (!range && tables?.some(t => t.number === value)) return setError(`Tisch ${value} gibt es schon.`)
-    if (await run(() => send('api/admin/tables', 'POST', range ? { range: `${range[1]}-${range[2]}` } : { number: value }))) setInput('')
+    if (range && Number(range[1]) > Number(range[2])) throw new Error('Bitte den kleineren Tisch zuerst angeben, z. B. 1-30.')
+    if (range && range[2] - range[1] >= 1000) throw new Error('Es gehen höchstens 1000 Tische auf einmal.')
+    if (!range && tables?.some(t => t.number === value)) throw new Error(`Tisch ${value} gibt es schon.`)
+    const created = await send('api/admin/tables', 'POST', range ? { range: `${range[1]}-${range[2]}` } : { number: value })
+    setTables(await send('api/admin/tables', 'GET'))
+    if (!range) return `Tisch ${value} hinzugefügt.`
+    if (created.length === 0) return 'Diese Tische gibt es alle schon.'
+    return created.length === 1 ? '1 Tisch hinzugefügt.' : `${created.length} Tische hinzugefügt.`
   }
 
   function saveSettings(change) {
@@ -411,10 +466,15 @@ function TablesSection() {
     <>
     <div className="panel">
       <h2>Tische {tables && <span className="badge">{tables.length}</span>}</h2>
-      <form className="list-toolbar" onSubmit={add}>
-        <input placeholder="Tischnummer oder Bereich, z. B. 1-30" aria-label="Tischnummer oder Bereich" value={input} onChange={e => setInput(e.target.value)} />
-        <button type="submit" className="btn btn-primary" disabled={!input.trim()}>Hinzufügen</button>
-      </form>
+      <EntryForm
+        id="new-table"
+        label="Tischnummer, Name oder Bereich"
+        placeholder="z. B. 31, Theke oder 1-30"
+        button="Tisch hinzufügen"
+        emptyMessage="Bitte hier zuerst eine Tischnummer oder einen Namen eintippen."
+        autoComplete="off"
+        onSubmit={add}
+      />
       <label className="table-sort">
         <span>Tische mit Namen, z. B. Theke</span>
         <select value={settings?.tableNamesPosition || ''} disabled={!settings} onChange={e => saveSettings({ tableNamesPosition: e.target.value })}>
@@ -446,6 +506,7 @@ const AUTO_PAID_WARNING = 'Offene Beträge erscheinen dann nicht mehr unter „B
 function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const active = tables.filter(t => t.auto_paid)
   const available = tables.filter(t => !t.auto_paid)
 
@@ -458,6 +519,7 @@ function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
   async function add(e) {
     e.preventDefault()
     const table = available.find(t => String(t.id) === selected)
+    setError(table ? '' : available.length ? 'Bitte hier zuerst einen Tisch wählen.' : 'Es ist kein weiterer Tisch angelegt.')
     if (!table || !confirm(`Neue Bestellungen für Tisch ${table.number} sofort als bezahlt markieren?\n\n${AUTO_PAID_WARNING}`)) return
     await save(() => onTable(table.id, true))
     setSelected('')
@@ -477,12 +539,13 @@ function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
         <span><strong>Vorsicht:</strong> {AUTO_PAID_WARNING}</span>
       </div>
       <form className="list-toolbar" onSubmit={add}>
-        <select aria-label="Tisch für automatisches Bezahlen" value={selected} disabled={busy || !available.length} onChange={e => setSelected(e.target.value)}>
+        <select aria-label="Tisch für automatisches Bezahlen" value={selected} aria-invalid={!!error} disabled={busy || !available.length} onChange={e => { setSelected(e.target.value); setError('') }}>
           <option value="">Tisch wählen…</option>
           {available.map(t => <option key={t.id} value={t.id}>{t.number}</option>)}
         </select>
-        <button type="submit" className="btn btn-primary" disabled={busy || !selected}>Hinzufügen</button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>Hinzufügen</button>
       </form>
+      {error && <p className="form-error" role="alert">{error}</p>}
       {active.length === 0 && <p className="muted">Noch kein Tisch ausgewählt.</p>}
       <div className="table-chips">
         {active.map(t => (
@@ -801,29 +864,17 @@ function PasswordChangeDialog({ onClose }) {
 
 function PinPanel() {
   const [pinSet, setPinSet] = useState(null)
-  const [pin, setPin] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     fetch('api/auth/status').then(r => r.json()).then(d => setPinSet(!!d.pinSet)).catch(() => {})
   }, [])
 
-  async function savePin(e) {
-    e.preventDefault()
-    if (pinSet && !confirm('PIN ändern? Alle anderen Geräte und SPOCK2 brauchen danach die neue PIN. Bis dahin druckt SPOCK2 nicht.')) return
-    setBusy(true)
-    setMessage('')
-    try {
-      const res = await staffFetch('api/admin/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) })
-      const data = await res.json()
-      setMessage(res.ok ? 'PIN gespeichert.' : data.error)
-      if (res.ok) { setPin(''); setPinSet(true) }
-    } catch {
-      setMessage('Speichern fehlgeschlagen')
-    } finally {
-      setBusy(false)
-    }
+  async function savePin(pin) {
+    if (pin.length < 8) throw new Error(`Die PIN braucht mindestens 8 Ziffern, bisher sind es ${pin.length}.`)
+    if (pinSet && !confirm('PIN ändern? Alle anderen Geräte und SPOCK2 brauchen danach die neue PIN. Bis dahin druckt SPOCK2 nicht.')) throw new Error('Nicht gespeichert, die bisherige PIN gilt weiter.')
+    await send('api/admin/pin', 'POST', { pin })
+    setPinSet(true)
+    return 'PIN gespeichert.'
   }
 
   return (
@@ -833,11 +884,17 @@ function PinPanel() {
         {pinSet === false && <strong>Noch keine PIN gesetzt: Bediener und SPOCK2 haben keinen Zugang. </strong>}
         Bediener geben sie einmal pro Gerät ein, in SPOCK2 steht sie unter „Einstellungen → APIs“.
       </p>
-      <form className="form-row" onSubmit={savePin}>
-        <input id="staff-pin" type="text" inputMode="numeric" autoComplete="off" aria-label="Neue PIN" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="Neue PIN, 8 bis 12 Ziffern" />
-        <button type="submit" className="btn btn-primary" disabled={busy || pin.length < 8}>{pinSet ? 'PIN ändern' : 'PIN setzen'}</button>
-      </form>
-      {message && <p className="muted">{message}</p>}
+      <EntryForm
+        id="staff-pin"
+        label="Neue PIN, 8 bis 12 Ziffern"
+        button={pinSet ? 'PIN ändern' : 'PIN setzen'}
+        emptyMessage="Bitte hier zuerst eine PIN eintippen."
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        clean={v => v.replace(/\D/g, '').slice(0, 12)}
+        onSubmit={savePin}
+      />
     </div>
   )
 }
