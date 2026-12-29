@@ -107,6 +107,12 @@ body {
   }
 }
 
+/* Tablets hochkant: Kopfzeile lief über den rechten Rand hinaus */
+@media (max-width: 900px) {
+  .logo-section { min-width: 0 }
+  .logo-subtitle { display: none }
+}
+
 /* Tabs/Nav */
 .tabs { display:flex; gap:6px; background: rgba(255,255,255,0.08); padding: 6px; border-radius: 8px }
 .tab { 
@@ -227,7 +233,7 @@ label { color: var(--muted) }
 
 /* Modal */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display:flex; align-items:center; justify-content:center; z-index:2000; padding: 16px }
-.modal { background: linear-gradient(180deg, var(--surface-2), var(--surface)); border:1px solid rgba(255,255,255,0.08); padding: 18px; border-radius:14px; width: 420px; max-width: 100%; box-shadow: var(--shadow) }
+.modal { background: linear-gradient(180deg, var(--surface-2), var(--surface)); border:1px solid rgba(255,255,255,0.08); padding: 18px; border-radius:14px; width: 420px; max-width: 100%; max-height: 100%; overflow-y: auto; box-shadow: var(--shadow) }
 .modal h3 { margin-top: 0 }
 .modal .actions { display:flex; gap:10px; margin-top:12px }
 .modal input[type="number"] { width: 100px }
@@ -266,16 +272,74 @@ table.data-table th, table.data-table td { padding: 8px 10px; text-align: left; 
 table.data-table thead th { color: var(--muted); font-weight: 700; border-bottom: 1px solid rgba(255,255,255,0.12) }
 table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 
-/* Admin desktop grid */
-.admin-grid { display: grid; gap: 14px }
-@media (min-width: 1100px) {
-  .admin-grid { grid-template-columns: 1fr 1fr 2fr 1fr }
-  .span-2 { grid-column: span 2 }
-  .span-4 { grid-column: 1 / -1 }
+/* Admin: Bereiche links, auf schmalen Geräten oben */
+.admin { display:grid; grid-template-columns: 210px minmax(0, 1fr); gap:14px; align-items:start }
+.admin-side { position:sticky; top:76px; display:flex; flex-direction:column; gap:10px }
+/* .page ist sonst der Scroll-Container, dann bleibt die Seitenleiste nicht stehen */
+.page:has(.admin) { overflow: visible }
+.admin-title { font-size:1.3rem; font-weight:800; padding:4px 12px }
+.admin-nav { display:flex; flex-direction:column; gap:4px }
+.admin-nav button { display:flex; align-items:center; gap:12px; padding:12px; border:none; border-radius:10px; background:transparent; color:var(--muted); font:inherit; font-weight:600; text-align:left; cursor:pointer }
+.admin-nav button:hover { background: rgba(255,255,255,0.05); color:var(--text) }
+.admin-nav button.active { background:var(--primary); color:#fff }
+.admin-nav i { width:20px; text-align:center }
+.admin-logout { display:flex; align-items:center; justify-content:center; gap:8px; color:var(--text) }
+.admin-content { display:grid; grid-template-columns: minmax(0, 1fr); gap:14px }
+.admin-content .panel { padding:18px }
+@media (max-width: 900px) {
+  .admin { grid-template-columns: minmax(0, 1fr) }
+  .admin-side { position:static; display:grid; grid-template-columns: 1fr auto; align-items:center }
+  .admin-title { padding:0 4px }
+  .admin-logout { grid-row:1; grid-column:2 }
+  .admin-nav { grid-column: 1 / -1; display:grid; grid-template-columns: repeat(5, minmax(0, 1fr)) }
+  .admin-nav button { flex-direction:column; gap:6px; padding:10px 2px; font-size:12px; text-align:center; background: rgba(255,255,255,0.05) }
+  .admin-content .panel { padding:14px }
 }
-@media (max-width: 1099px) {
-  .admin-grid { display: flex; flex-direction: column }
+@media (max-width: 420px) { .admin-nav button { font-size:10.5px; letter-spacing:-0.2px } }
+
+.btn:disabled { opacity:0.45; cursor:not-allowed }
+.btn-danger-ghost { background:transparent; color:#fca5a5; border:1px solid rgba(239,68,68,0.4) }
+.form-row .btn { white-space:nowrap }
+.push-right { margin-left:auto }
+.form-error { color:#fca5a5; margin:8px 0 }
+.hint { font-size:13px; margin:12px 0 0 }
+.danger-panel { border-color: rgba(239,68,68,0.35) }
+
+.segments { display:flex; gap:4px; padding:4px; margin-bottom:14px; border-radius:10px; background: rgba(255,255,255,0.06) }
+.segments button { flex:1; padding:10px 6px; border:none; border-radius:8px; background:transparent; color:var(--muted); font:inherit; font-size:14px; font-weight:600; cursor:pointer }
+.segments button.active { background:#334155; color:#fff }
+
+.list-toolbar { display:flex; gap:8px; margin-bottom:10px }
+.list-toolbar input { flex:1; min-width:0 }
+.list-toolbar .btn { white-space:nowrap }
+
+.action-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 0; border-bottom:1px solid rgba(255,255,255,0.06) }
+.action-row:last-child { border-bottom:none; padding-bottom:0 }
+.action-row .muted { font-size:14px; margin-top:2px }
+.action-row-buttons { display:flex; gap:8px; flex-shrink:0 }
+@media (max-width: 560px) {
+  .action-row { flex-direction:column; align-items:stretch; gap:10px }
+  .action-row-buttons .btn { flex:1 }
 }
+
+.product-group h3 { margin:18px 0 4px; font-size:14px; color:var(--muted) }
+.product-row { display:flex; align-items:center; gap:12px; width:100%; padding:12px 8px; border:none; border-bottom:1px solid rgba(255,255,255,0.06); background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer }
+.product-row:hover { background: rgba(255,255,255,0.04) }
+.product-name { flex:1; min-width:0; overflow-wrap:anywhere }
+.product-name small, .category-row small { display:block; font-size:12px; margin-top:2px }
+.product-price { font-variant-numeric: tabular-nums }
+.category-row { gap:8px }
+.category-row > div { flex:1; min-width:0; overflow-wrap:anywhere }
+
+.stack-form { display:grid; gap:6px }
+.stack-form label:not(:first-child) { margin-top:8px }
+.color-row { display:flex; align-items:center; gap:10px }
+.color-preview { flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+
+.table-chips { display:grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap:8px }
+.table-chip-admin { display:flex; align-items:center; justify-content:space-between; padding-left:14px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08) }
+.table-chip-admin button { width:42px; height:42px; border:none; background:transparent; color:var(--muted); cursor:pointer }
+.table-chip-admin button:hover { color:#fca5a5 }
 
 .login-dialog-overlay {
   position: fixed;
@@ -380,11 +444,10 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 /* ---- Admin dashboard ---- */
 .dashboard { background: linear-gradient(180deg, rgba(99,102,241,0.10), var(--surface)); border-color: rgba(99,102,241,0.25) }
 .dashboard-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:14px }
-.dashboard-head h3 { margin:0 }
+.dashboard-head h2 { margin:0 }
 
 .stat-grid { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; margin-bottom:16px }
 @media (max-width: 900px) { .stat-grid { grid-template-columns: repeat(2, 1fr) } }
-@media (max-width: 480px) { .stat-grid { grid-template-columns: 1fr } }
 .stat-card {
   background: linear-gradient(180deg, var(--card), var(--surface));
   border:1px solid rgba(255,255,255,0.08);
@@ -398,7 +461,6 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 
 .chart-grid { display:grid; grid-template-columns: 1fr 1fr; gap:14px }
 @media (max-width: 900px) { .chart-grid { grid-template-columns: 1fr } }
-.chart-grid .span-full { grid-column: 1 / -1 }
 .chart-card {
   background: linear-gradient(180deg, var(--surface-2), var(--surface));
   border:1px solid rgba(255,255,255,0.07);
@@ -411,8 +473,7 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .color-pick { display:inline-flex; align-items:center; justify-content:center; width:36px; height:34px; padding:0; border:1px solid rgba(255,255,255,0.12); border-radius:8px; overflow:hidden; cursor:pointer; background:#0b1220 }
 .color-pick input[type="color"] { width:48px; height:48px; border:none; padding:0; background:transparent; cursor:pointer }
 
-/* ---- Guest panel + toggle switch ---- */
-.guest-panel { background: linear-gradient(180deg, rgba(245,158,11,0.08), var(--surface)); border-color: rgba(245,158,11,0.25) }
+/* ---- Toggle switch ---- */
 .badge.experimental { background: rgba(245,158,11,0.2); color: var(--warning); margin-left: 8px; font-size: 11px; padding:2px 8px; border-radius:999px; font-weight:700 }
 .switch-row { display:flex; align-items:center; gap:10px; cursor:pointer; font-weight:600 }
 .switch { position:relative; display:inline-block; width:46px; height:26px }

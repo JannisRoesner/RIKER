@@ -757,8 +757,9 @@ async function start() {
       
       const results = [];
       for (let i = start; i <= end; i++) {
-        const result = await db.run('INSERT INTO tables (number) VALUES (?)', String(i));
-        results.push({ id: result.lastID, number: String(i) });
+        // Vorhandene Tische überspringen, sonst bricht der Bereich mittendrin ab
+        const result = await db.run('INSERT OR IGNORE INTO tables (number) VALUES (?)', String(i));
+        if (result.changes) results.push({ id: result.lastID, number: String(i) });
       }
       return res.json(results);
     }

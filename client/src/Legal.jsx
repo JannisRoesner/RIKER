@@ -137,7 +137,7 @@ export function LegalPanel({ staffFetch }) {
   const missing = [!saved.imprintUrl && 'Impressum-Link', !saved.controller && 'Verantwortlicher'].filter(Boolean)
 
   return (
-    <div className="panel span-2">
+    <div className="panel">
       <h3>Impressum und Datenschutz</h3>
       <p className="muted" style={{ marginTop: 0 }}>
         {form && missing.length > 0 && <strong>Fehlt noch: {missing.join(' und ')}. </strong>}

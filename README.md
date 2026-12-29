@@ -20,7 +20,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 ### Impressum und Datenschutz
 - `/datenschutz` ist ohne Anmeldung erreichbar und beschreibt, welche Daten RIKER verarbeitet
 - Links zu Impressum und Datenschutz auf der Anmeldeseite, der Gastseite und am Ende jeder Kassenseite
-- Impressum-Link, Verantwortlicher, Hosting und Speicherdauer unter Admin → Impressum und Datenschutz eintragen. Ohne Eintrag erscheint kein Impressum-Link
+- Impressum-Link, Verantwortlicher, Hosting und Speicherdauer unter Admin → Einstellungen eintragen. Ohne Eintrag erscheint kein Impressum-Link
 - Wer ändert, was RIKER speichert, muss den Text in `client/src/Legal.jsx` anpassen
 
 ### Küche
@@ -31,7 +31,9 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Teilzahlungen: beliebige Einheiten auswählen; serverseitiges korrektes Splitten bei Teilmengen
 
 ### Admin
-- Dashboard mit Live-Kennzahlen (Umsatz bezahlt/gesamt/offen, offene Bestellungen) und Grafiken: Umsatzverlauf (kumuliert), Bilanz bezahlt vs. offen, Top-Artikel — Auto-Refresh alle 15 s
+- Fünf Bereiche: Übersicht, Produkte, Tische, Abrechnung, Einstellungen
+- „Abmelden“ meldet das Gerät ganz ab, danach ist wieder PIN oder Admin-Passwort nötig
+- Übersicht mit Live-Kennzahlen (Umsatz bezahlt/gesamt/offen, offene Bestellungen) und Grafiken: Umsatzverlauf (kumuliert), Top-Artikel — Auto-Refresh alle 15 s
 - Stammdaten: Kategorien, Produkte (inkl. Notizoptionen und Button-Farbe), Tische
 - Tische: Einzeln oder als Bereich anlegen (z. B. „1-30")
 - Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung
@@ -100,7 +102,7 @@ Ohne Anmeldung sind nur die Speisekarte, die Feature-Schalter, Impressum-Link un
 | Zugang | Darf | Einrichten |
 | --- | --- | --- |
 | Admin-Passwort | alles | `ADMIN_PASSWORD` oder Admin-Bereich |
-| PIN (8 bis 12 Ziffern) | Bestellen, Bezahlen, Küche, SPOCK2 | Admin → PIN für Bediener und SPOCK2 |
+| PIN (8 bis 12 Ziffern) | Bestellen, Bezahlen, Küche, SPOCK2 | Admin → Einstellungen |
 
 - Bediener geben die PIN einmal pro Gerät ein, die Anmeldung gilt 90 Tage.
 - In SPOCK2 (ab 0.1.17) steht die PIN unter Einstellungen → APIs. Die Anmeldung läuft dann automatisch.
@@ -239,6 +241,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2025‑11: Docker Compose hinzugefügt; Tischwechsel‑Hinweis bereinigt (statt statisch → kontextuelle Bestätigung)
 - 2026‑02: Kellnernamen auf Bons; Notizoptionen für Artikel; Kategorien-Gruppierung in Menü/Küche; Excel-Import/Export für Produkte; Tisch-Bereichsanlage (z. B. „1-30")
 - 2026‑12: Absicherung für den Produktivbetrieb (Admin-Passwort als Hash, Login-Bremse, geprüfte Bestellungen, Container ohne root); Berichte rechnen mit dem Preis zum Bestellzeitpunkt
+- 2026‑12: Admin-Bereich neu aufgeteilt, mit Abmelden und einem Dialog zum Bearbeiten von Produkten
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 
