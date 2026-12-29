@@ -79,3 +79,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   data TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+
+-- Angebotslisten (z. B. Prunksitzung, Kinderfasching). Gespeichert ist, was in
+-- einer Liste fehlt: So steht ein neues Produkt überall, bis es jemand abwählt.
+CREATE TABLE IF NOT EXISTS offer_lists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS offer_list_hidden (
+  list_id INTEGER NOT NULL REFERENCES offer_lists(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  PRIMARY KEY (list_id, item_id)
+);

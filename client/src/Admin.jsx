@@ -106,14 +106,16 @@ function ProductsSection({ onRefreshMenu }) {
   const [tab, setTab] = useState('items')
   const [categories, setCategories] = useState([])
   const [items, setItems] = useState(null)
+  const [offers, setOffers] = useState(null) // { activeId, lists }
   const [loadError, setLoadError] = useState('')
 
   useEffect(() => { load() }, [])
 
   async function load() {
     try {
-      const [cats, its] = await Promise.all([send('api/admin/categories', 'GET'), send('api/admin/items', 'GET')])
+      const [cats, its, offerLists] = await Promise.all(['categories', 'items', 'offer-lists'].map(path => send('api/admin/' + path, 'GET')))
       setCategories(cats)
+      setOffers(offerLists)
       setItems(its)
       setLoadError('')
     } catch {
@@ -126,21 +128,22 @@ function ProductsSection({ onRefreshMenu }) {
     return load()
   }
 
-  const tabs = [['items', 'Produkte'], ['categories', 'Kategorien'], ['files', 'Import und Export']]
+  const tabs = [['items', 'Produkte'], ['categories', 'Kategorien'], ['offers', 'Angebotslisten'], ['files', 'Import und Export']]
 
   return (
     <div className="panel">
       <h2>Produkte</h2>
-      <div className="segments" role="group" aria-label="Bereich wählen">
+      <div className="segments product-tabs" role="group" aria-label="Bereich wählen">
         {tabs.map(([id, label]) => (
           <button key={id} className={tab === id ? 'active' : ''} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
       {items && tab === 'items' && <OptionRequiredSwitch />}
-      {items && tab === 'items' && <ItemList items={items} categories={categories} onChanged={changed} />}
+      {items && tab === 'items' && <ItemList items={items} categories={categories} offers={offers} onChanged={changed} />}
       {items && tab === 'categories' && <CategoryList items={items} categories={categories} onChanged={changed} />}
-      {tab === 'files' && <ProductFiles onChanged={changed} />}
+      {items && tab === 'offers' && <OfferLists items={items} offers={offers} onChanged={changed} />}
+      {offers && tab === 'files' && <ProductFiles lists={offers.lists} onChanged={changed} />}
     </div>
   )
 }
@@ -181,19 +184,25 @@ function OptionRequiredSwitch() {
   )
 }
 
-function ItemList({ items, categories, onChanged }) {
+function groupByCategory(items) {
+  // Der Server liefert nach Kategorie sortiert, ohne Kategorie zuletzt
+  const groups = []
+  for (const it of items) {
+    const last = groups[groups.length - 1]
+    if (last && last.id === it.category_id) last.items.push(it)
+    else groups.push({ id: it.category_id, name: it.category, items: [it] })
+  }
+  return groups
+}
+
+function ItemList({ items, categories, offers, onChanged }) {
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState(null) // Produkt oder {} für ein neues
 
   const needle = search.trim().toLowerCase()
   const visible = items.filter(it => !needle || `${it.name} ${it.category || ''}`.toLowerCase().includes(needle))
-  // Der Server liefert nach Kategorie sortiert, ohne Kategorie zuletzt
-  const groups = []
-  for (const it of visible) {
-    const last = groups[groups.length - 1]
-    if (last && last.id === it.category_id) last.items.push(it)
-    else groups.push({ id: it.category_id, name: it.category, items: [it] })
-  }
+  const groups = groupByCategory(visible)
+  const active = offers.lists.find(l => l.id === offers.activeId)
 
   return (
     <>
@@ -213,6 +222,7 @@ function ItemList({ items, categories, onChanged }) {
               <span className="product-name">
                 {it.name}
                 {it.note_options && <small className="muted">{it.note_options.split(',').map(o => o.trim()).filter(Boolean).join(', ')}</small>}
+                {active?.hiddenItemIds.includes(it.id) && <small className="not-offered">Gerade nicht im Angebot („{active.name}“)</small>}
               </span>
               <span className="product-price">{Number(it.price).toFixed(2)}€</span>
               <i className="fa-solid fa-pen muted" aria-hidden="true" />
@@ -224,6 +234,7 @@ function ItemList({ items, categories, onChanged }) {
         <ItemDialog
           item={editing}
           categories={categories}
+          lists={offers.lists}
           onClose={() => setEditing(null)}
           onSaved={async () => { await onChanged(); setEditing(null) }}
         />
@@ -232,7 +243,7 @@ function ItemList({ items, categories, onChanged }) {
   )
 }
 
-function ItemDialog({ item, categories, onClose, onSaved }) {
+function ItemDialog({ item, categories, lists, onClose, onSaved }) {
   const isNew = !item.id
   const [form, setForm] = useState({
     name: item.name || '',
@@ -241,6 +252,7 @@ function ItemDialog({ item, categories, onClose, onSaved }) {
     note_options: item.note_options || '',
     color: item.color || ''
   })
+  const [hiddenInLists, setHiddenInLists] = useState(() => lists.filter(l => l.hiddenItemIds.includes(item.id)).map(l => l.id))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -270,7 +282,8 @@ function ItemDialog({ item, categories, onClose, onSaved }) {
       category_id: form.category_id ? Number(form.category_id) : null,
       available: isNew || item.available ? 1 : 0,
       note_options: form.note_options.trim() || null,
-      color: form.color || null
+      color: form.color || null,
+      hiddenInLists
     }))
   }
 
@@ -311,6 +324,14 @@ function ItemDialog({ item, categories, onClose, onSaved }) {
             </span>
             {form.color && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setForm(f => ({ ...f, color: '' }))}>Entfernen</button>}
           </div>
+          {lists.length > 0 && (
+            <fieldset className="check-group">
+              <legend>In diesen Angebotslisten</legend>
+              {lists.map(l => (
+                <CheckRow key={l.id} checked={!hiddenInLists.includes(l.id)} onChange={on => setHiddenInLists(ids => on ? ids.filter(id => id !== l.id) : [...ids, l.id])}>{l.name}</CheckRow>
+              ))}
+            </fieldset>
+          )}
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Moment…' : 'Speichern'}</button>
@@ -434,7 +455,159 @@ function CategoryList({ items, categories, onChanged }) {
   )
 }
 
-function ProductFiles({ onChanged }) {
+function CheckRow({ checked, onChange, children }) {
+  return (
+    <label className="check-row">
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />
+      <span>{children}</span>
+    </label>
+  )
+}
+
+const productCount = n => n === 1 ? '1 Produkt' : `${n} Produkte`
+
+function OfferLists({ items, offers, onChanged }) {
+  const [editing, setEditing] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function activate(id) {
+    setBusy(true)
+    setError('')
+    try {
+      await send('api/admin/offer-lists/active', 'POST', { id })
+      await onChanged()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function add(name) {
+    await send('api/admin/offer-lists', 'POST', { name })
+    await onChanged()
+    return `Liste „${name}“ hinzugefügt. Sie enthält noch alle Produkte, unter „Bearbeiten“ kannst du welche abwählen.`
+  }
+
+  const rows = [{ id: null, name: 'Alle Produkte', hiddenItemIds: [] }, ...offers.lists]
+
+  return (
+    <>
+      <p className="muted offer-intro">Die aktive Liste bestimmt, was beim Bestellen erscheint. Offene Bestellungen, Bezahlen und Bons bleiben beim Umschalten, wie sie sind.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <ul className="offer-lists">
+        {rows.map(l => {
+          const active = l.id === offers.activeId
+          return (
+            <li key={l.id ?? 'all'} className={`category-row ${active ? 'active' : ''}`}>
+              <div>
+                {l.name}
+                <small className="muted">{productCount(items.length - l.hiddenItemIds.length)}</small>
+              </div>
+              {l.id !== null && <button className="btn btn-ghost btn-sm" onClick={() => setEditing(l)} aria-label={`${l.name} bearbeiten`}>Bearbeiten</button>}
+              {active
+                ? <span className="offer-active"><i className="fa-solid fa-check" aria-hidden="true" /> Aktiv</span>
+                : <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => activate(l.id)} aria-label={`${l.name} aktivieren`}>Aktivieren</button>}
+            </li>
+          )
+        })}
+      </ul>
+      <EntryForm
+        id="new-offer-list"
+        label="Name der neuen Liste"
+        placeholder="z. B. Sommerfest"
+        button="Liste hinzufügen"
+        emptyMessage="Bitte hier zuerst einen Namen eintippen."
+        autoComplete="off"
+        onSubmit={add}
+      />
+      {editing && (
+        <OfferListDialog
+          list={editing}
+          items={items}
+          active={editing.id === offers.activeId}
+          onClose={() => setEditing(null)}
+          onSaved={async () => { await onChanged(); setEditing(null) }}
+        />
+      )}
+    </>
+  )
+}
+
+function OfferListDialog({ list, items, active, onClose, onSaved }) {
+  const [name, setName] = useState(list.name)
+  const [hidden, setHidden] = useState(() => new Set(list.hiddenItemIds))
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  function setOffered(ids, on) {
+    setHidden(prev => {
+      const next = new Set(prev)
+      ids.forEach(id => on ? next.delete(id) : next.add(id))
+      return next
+    })
+  }
+
+  async function run(action) {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      await onSaved()
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+
+  function save(e) {
+    e.preventDefault()
+    run(() => send('api/admin/offer-lists/' + list.id, 'PUT', { name, hiddenItemIds: [...hidden] }))
+  }
+
+  function remove() {
+    if (active) return setError(`„${list.name}“ ist gerade aktiv. Bitte zuerst eine andere Liste aktivieren.`)
+    if (confirm(`Liste „${list.name}“ löschen? Die Produkte selbst bleiben erhalten.`)) run(() => send('api/admin/offer-lists/' + list.id, 'DELETE'))
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal offer-dialog" role="dialog" aria-modal="true" aria-labelledby="offer-dialog-title">
+        <h3 id="offer-dialog-title">Angebotsliste bearbeiten</h3>
+        <form className="stack-form" onSubmit={save}>
+          <label htmlFor="offer-name">Name</label>
+          <input id="offer-name" value={name} onChange={e => setName(e.target.value)} />
+          <p className="muted">Angehakte Produkte werden angeboten: {items.length - hidden.size} von {items.length}.</p>
+          <div className="offer-items">
+            {groupByCategory(items).map(g => {
+              const ids = g.items.map(it => it.id)
+              const allOn = ids.every(id => !hidden.has(id))
+              return (
+                <fieldset key={g.id ?? 'none'} className="check-group">
+                  <legend>{g.name || 'Ohne Kategorie'}</legend>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOffered(ids, !allOn)} aria-label={`${g.name || 'Ohne Kategorie'}: ${allOn ? 'alle abwählen' : 'alle auswählen'}`}>{allOn ? 'Alle abwählen' : 'Alle auswählen'}</button>
+                  {g.items.map(it => (
+                    <CheckRow key={it.id} checked={!hidden.has(it.id)} onChange={on => setOffered([it.id], on)}>{it.name}</CheckRow>
+                  ))}
+                </fieldset>
+              )
+            })}
+          </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Moment…' : 'Speichern'}</button>
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Abbrechen</button>
+            <button type="button" className="btn btn-danger-ghost push-right" onClick={remove} disabled={busy}>Löschen</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+function ProductFiles({ lists, onChanged }) {
+  const [priceList, setPriceList] = useState('')
   const [showImport, setShowImport] = useState(false)
   return (
     <>
@@ -446,7 +619,13 @@ function ProductFiles({ onChanged }) {
         <button className="btn btn-secondary" onClick={() => download('/api/admin/export-products?mode=template', 'produkte-template.xlsx')}>Vorlage</button>
       </ActionRow>
       <ActionRow title="Preisliste als Word" text="„Speisen und Getränke“ zum Ausdrucken und Auslegen.">
-        <button className="btn btn-secondary" onClick={() => download('/api/admin/export-pricelist', 'speisen-und-getraenke.docx')}>Herunterladen</button>
+        {lists.length > 0 && (
+          <select aria-label="Angebotsliste für die Preisliste" value={priceList} onChange={e => setPriceList(e.target.value)}>
+            <option value="">Alle Produkte</option>
+            {lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
+        <button className="btn btn-secondary" onClick={() => download('/api/admin/export-pricelist' + (priceList && `?list=${priceList}`), 'speisen-und-getraenke.docx')}>Herunterladen</button>
       </ActionRow>
       {showImport && <ImportProductsModal onClose={() => setShowImport(false)} onSuccess={onChanged} />}
     </>
@@ -1049,7 +1228,7 @@ function ImportProductsModal({ onClose, onSuccess }) {
             Excel-Datei mit Spalten: <strong>Produktname, Kategorie, Preis, Optionen</strong>
           </div>
           <div className="muted" style={{fontSize: 11}}>
-            Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert.
+            Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
           </div>
         </div>
         
