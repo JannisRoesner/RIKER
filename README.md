@@ -36,12 +36,13 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - „Abmelden“ meldet das Gerät ganz ab, danach ist wieder PIN oder Admin-Passwort nötig
 - Übersicht mit Live-Kennzahlen (Umsatz bezahlt/gesamt/offen, offene Bestellungen) und Grafiken: Umsatzverlauf (kumuliert), Top-Artikel — Auto-Refresh alle 15 s
 - Stammdaten: Kategorien, Produkte (inkl. Auswahl und Button-Farbe), Tische
+- Speisen oder Getränke: Bei jeder Kategorie wählt man, was sie ist (z. B. „Spirituosen“ sind Getränke). PDF-Bericht und Abrechnungszettel teilen den Umsatz danach auf, SPOCK2 verteilt damit die Bons. Nach dem Update fragt ein Popup im angemeldeten Admin-Gerät die bestehenden Kategorien ab, nichts wird automatisch zugeordnet. Bis dahin steht ihr Umsatz unter „Nicht zugeordnet“
 - Tische: Einzeln oder als Bereich anlegen (z. B. „1-30"). Tische mit Namen (z. B. „Theke“) stehen wahlweise vor oder nach den Nummern
 - Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Selbstbestellungen von Gästen sind nur bei „Alle Bestellungen“ dabei
 - Auswahl mit eigenen Preisen: Trägt man beim Produkt für einen Eintrag einen eigenen Preis ein, wählt man beim Bestellen genau einen. Einträge ohne eigenen Preis kosten den Produktpreis. Ohne eigene Preise sind auch mehrere möglich. Die Auswahl steht immer im Namen („Brötchen Lachs“, „Pommes Ketchup, Mayo“): im Warenkorb, auf Bon und SPOCK2, in Küche und Bezahlen. Nur frei eingetippte Notizen stehen darunter. Berichte zählen eine Auswahl nur mit eigenem Preis getrennt
 - Pflichtauswahl (Admin → Produkte): Ist der Schalter an, lässt sich ein Artikel mit Auswahl erst speichern, wenn eine gewählt ist. Gilt für Kasse und Selbstbestellung, auch serverseitig. Notizen bleiben freiwillig. Standard: aus
 - Angebotslisten (Admin → Produkte): z. B. „Prunksitzung“ und „Kinderfasching“ einmal zusammenstellen und per Knopf umschalten. Die aktive Liste bestimmt, was Kasse und Selbstbestellung anbieten. „Alle Produkte“ ist Standard. Neue Produkte stehen in jeder Liste, bis sie abgewählt werden. Bestellungen, Bezahlen, Berichte und SPOCK2 bleiben unberührt
-- Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung. Eigene Preise stehen in der Spalte „Optionen“, z. B. `Käse, Lachs=4.50`
+- Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung. Eigene Preise stehen in der Spalte „Optionen“, z. B. `Käse, Lachs=4.50`. Die freiwillige Spalte „Bereich“ setzt den Bereich der Kategorie
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
 - Selbstbestellung durch Gäste (experimentell) per Schalter aktivieren/deaktivieren
 - Reports (Tagesumsatz bezahlt, Bestellungen, verkaufte Artikel) zusätzlich in separatem Fenster
@@ -177,7 +178,7 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
   - Bei eingeschalteter Pflichtauswahl muss `notes` bei Artikeln mit Optionen mindestens eine davon enthalten (mit Komma getrennt), sonst 400
   - Bei Artikeln mit `variants` ist `variant` mit einem der Namen Pflicht, sonst 400. Bestellungen liefern den Namen dann fertig als „Brötchen Lachs“
   - Selbstbestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Selbstbestellung aktiviert ist; Bon weist „GAST <Name>" aus
-- GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
+- GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status. `category` ist je Position `Speisen` oder `Getränke`, damit SPOCK2 danach verteilt (ohne Zuordnung der Kategoriename). Mit `view=kitchen` immer der Kategoriename
 - POST `/api/orders/:id/pay` — Bestellung als bezahlt markieren
 - POST `/api/orders/:id/complete` — Bestellung als erledigt markieren. Mit Body `{ station }` nur für diese Station (siehe unten)
 - GET `/api/settlements?status=open|complete` — Abrechnungszettel für Spock2 (analog zu offenen Bestellungen)
@@ -216,7 +217,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - POST `/api/admin/pin` — `{ pin }` setzt die PIN und meldet alle anderen Geräte ab
 
 #### Admin Stammdaten
-- GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten
+- GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten: `{ name, kind }`, `kind` ist `Speisen` oder `Getränke`, ohne Angabe beim Anlegen `null`
 - GET/POST/PUT/DELETE `/api/admin/items` — Produkte verwalten (inkl. `note_options`, eigene Preise als `option_prices: { "Lachs": 4.5 }`, optional `hiddenInLists: [listId]`)
 - GET/POST/PUT/DELETE `/api/admin/offer-lists` — Angebotslisten verwalten, Antwort immer `{ activeId, lists: [{ id, name, hiddenItemIds }] }`
   - PUT `/api/admin/offer-lists/:id` mit `{ name }` und/oder `{ hiddenItemIds }`
@@ -257,6 +258,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2026‑12: Tische mit Namen wahlweise vor oder nach den Nummern einsortieren; Bestellungen einzelner Tische oder alle automatisch als bezahlt markieren
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
 - 2026‑12: Artikelfarben pro Gerät im Menü abschaltbar
+- 2026‑12: Kategorien sind Speisen oder Getränke, für Abrechnung und Bon-Verteilung in SPOCK2; lange Optionslisten im PDF-Bericht überlappen nicht mehr
 - 2026‑12: Angebotslisten für verschiedene Veranstaltungen, im Admin-Bereich umschaltbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 

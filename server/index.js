@@ -15,6 +15,7 @@ const {
 } = require('docx');
 const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
+const { initCategoryKinds, parseKind } = require('./categoryKinds');
 const security = require('./security');
 const { getLegal, saveLegal } = require('./legal');
 const offerLists = require('./offerLists');
@@ -228,6 +229,9 @@ async function start() {
   } catch (err) {
     console.warn('Migration check failed:', err.message || err);
   }
+
+  // Migration: Bereich der Kategorien (Speisen oder Getränke)
+  await initCategoryKinds(db);
 
   // Migration: Tische, deren Bestellungen sofort als bezahlt gelten (z. B. Theke)
   const tableCols = await db.all("PRAGMA table_info('tables')");
@@ -660,9 +664,12 @@ async function start() {
       rows = await db.all(`SELECT o.* FROM orders o WHERE ${where.join(' AND ')} ORDER BY o.created_at DESC`, params);
     } else if (status) rows = await db.all('SELECT * FROM orders WHERE status = ? ORDER BY created_at DESC', status);
     else rows = await db.all('SELECT * FROM orders ORDER BY created_at DESC');
+    // SPOCK2 verteilt die Bons nach category und kennt dort nur Speisen und Getränke.
+    // Die eigene Küchenansicht fragt mit view=kitchen nach den echten Kategorien.
+    const categorySql = req.query.view === 'kitchen' ? 'c.name' : 'COALESCE(c.kind, c.name)';
     // attach items with category info
     for (const o of rows) {
-      const items = await db.all(`SELECT oi.*, i.name, i.note_options, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
+      const items = await db.all(`SELECT oi.*, i.name, i.note_options, COALESCE(oi.unit_price, i.price) as price, i.category_id, ${categorySql} as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
       o.items = items.map(({ note_options, ...it }) => ({ ...it, ...itemChoices.orderedLine(it.name, it.variant, it.notes, note_options) }));
     }
     res.json(rows);
@@ -733,17 +740,25 @@ async function start() {
     res.json(rows);
   });
 
+  // Ohne kind, z. B. aus einem noch offenen alten Admin-Bereich, fragt RIKER später danach
   app.post('/api/admin/categories', async (req, res) => {
-    const { name } = req.body;
+    const { name, kind } = req.body;
     if (!name) return res.status(400).json({ error: 'name required' });
-    const result = await db.run('INSERT INTO categories (name) VALUES (?)', name);
-    res.json({ id: result.lastID, name });
+    await answer(res, async () => {
+      const newKind = kind === undefined ? null : parseKind(kind);
+      const result = await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', [name, newKind]);
+      return { id: result.lastID, name, kind: newKind };
+    });
   });
 
   app.put('/api/admin/categories/:id', async (req, res) => {
-    const id = req.params.id; const { name } = req.body;
-    await db.run('UPDATE categories SET name = ? WHERE id = ?', name, id);
-    res.json({ ok: true });
+    const id = req.params.id; const { name, kind } = req.body;
+    if (name !== undefined && !name) return res.status(400).json({ error: 'name required' });
+    await answer(res, async () => {
+      const newKind = kind === undefined ? null : parseKind(kind);
+      await db.run('UPDATE categories SET name = COALESCE(?, name), kind = COALESCE(?, kind) WHERE id = ?', [name ?? null, newKind, id]);
+      return { ok: true };
+    });
   });
 
   app.delete('/api/admin/categories/:id', async (req, res) => {
@@ -1392,15 +1407,15 @@ async function start() {
     try {
       const mode = forceMode || (req.query.mode === 'current' ? 'current' : 'template');
 
-      // Rows as [name, category, price, options]
+      // Rows as [name, category, price, options, kind]
       let dataRows;
       if (mode === 'current') {
         const items = await db.all(`
-          SELECT i.*, c.name as category
+          SELECT i.*, c.name as category, c.kind
           FROM items i LEFT JOIN categories c ON i.category_id = c.id
           ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC
         `);
-        dataRows = items.map(item => [item.name, item.category || '', item.price, itemChoices.choicesToText(item)]);
+        dataRows = items.map(item => [item.name, item.category || '', item.price, itemChoices.choicesToText(item), item.kind || '']);
       } else {
         dataRows = [
           ['A-Sauer', 'Getränke', 3.00, ''],
@@ -1417,6 +1432,8 @@ async function start() {
           ['Rindsowurst', 'Speisen', 4.00, 'Ketchup,Senf']
         ];
         for (let i = 0; i < 5; i++) dataRows.push(['', '', '', '']);
+        // In der Vorlage heißen die Kategorien wie ihr Bereich
+        for (const row of dataRows) row.push(row[1]);
       }
 
       const wb = new ExcelJS.Workbook();
@@ -1425,7 +1442,8 @@ async function start() {
         { header: 'Produktname', key: 'name', width: 30 },
         { header: 'Kategorie', key: 'category', width: 15 },
         { header: 'Preis', key: 'price', width: 10 },
-        { header: 'Optionen', key: 'options', width: 40 }
+        { header: 'Optionen', key: 'options', width: 40 },
+        { header: 'Bereich', key: 'kind', width: 15 }
       ];
 
       // Header row styling (bold white on dark blue, centered, bordered)
@@ -1443,7 +1461,7 @@ async function start() {
       });
 
       dataRows.forEach(r => {
-        const row = ws.addRow({ name: r[0], category: r[1], price: r[2], options: r[3] });
+        const row = ws.addRow({ name: r[0], category: r[1], price: r[2], options: r[3], kind: r[4] });
         row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
           cell.alignment = { horizontal: colNumber === 1 ? 'left' : 'center', vertical: 'middle', wrapText: true };
           cell.border = {
@@ -1482,7 +1500,7 @@ async function start() {
         db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id`),
         db.all(`SELECT * FROM orders ORDER BY created_at DESC`),
-        db.all(`SELECT i.id as item_id, ${ORDERED_NAME_SQL} as name, c.name as category,
+        db.all(`SELECT i.id as item_id, ${ORDERED_NAME_SQL} as name, c.name as category, c.kind,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN oi.qty ELSE 0 END),0) as paidQty,
                 COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)),0) as revenueAll,
@@ -1491,7 +1509,7 @@ async function start() {
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
          LEFT JOIN categories c ON i.category_id = c.id
-         GROUP BY i.id, i.name, oi.variant, c.name
+         GROUP BY i.id, i.name, oi.variant, c.name, c.kind
          ORDER BY soldQty DESC`),
         db.all(
           `SELECT o.created_at, COALESCE(oi.paid,0) as paid, (oi.qty * COALESCE(oi.unit_price, i.price)) as amount
@@ -1557,7 +1575,7 @@ async function start() {
         db.get(`SELECT COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)), 0) as revenueAll
                 FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN items i ON oi.item_id = i.id`),
         db.all(`SELECT id, status FROM orders`),
-        db.all(`SELECT ${ORDERED_NAME_SQL} as name, c.name as category,
+        db.all(`SELECT ${ORDERED_NAME_SQL} as name, c.name as category, c.kind,
                 COALESCE(SUM(oi.qty),0) as soldQty,
                 COALESCE(SUM(oi.qty * COALESCE(oi.unit_price, i.price)),0) as revenueAll,
                 COALESCE(SUM(CASE WHEN COALESCE(oi.paid,0)=1 THEN (oi.qty * COALESCE(oi.unit_price, i.price)) ELSE 0 END),0) as revenuePaid
@@ -1565,7 +1583,7 @@ async function start() {
          JOIN orders o ON oi.order_id = o.id
          JOIN items i ON i.id = oi.item_id
          LEFT JOIN categories c ON i.category_id = c.id
-         GROUP BY i.id, i.name, oi.variant, c.name
+         GROUP BY i.id, i.name, oi.variant, c.name, c.kind
          ORDER BY soldQty DESC`)
       ]);
 
@@ -1754,7 +1772,8 @@ async function start() {
       }
 
       // Validate and prepare data
-      const results = { success: 0, errors: [] };
+      const results = { success: 0, errors: [], withoutKind: [] };
+      const kindInFile = new Map(); // categoryId -> Bereich aus einer früheren Zeile
 
       for (const rec of records) {
         const row = rec.values;
@@ -1780,15 +1799,25 @@ async function start() {
         try {
           const { noteOptions, optionPrices } = itemChoices.textToChoices(String(row['Optionen'] || row['Options'] || ''));
 
+          // Bereich der Kategorie, freiwillig
+          const kindText = String(row['Bereich'] || '').trim();
+          const kind = kindText ? parseKind(kindText) : null;
+
           // Get or create category
           let categoryId = null;
           if (categoryName) {
             let category = await db.get('SELECT id FROM categories WHERE name = ?', categoryName);
             if (!category) {
-              const result = await db.run('INSERT INTO categories (name) VALUES (?)', categoryName);
+              const result = await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', [categoryName, kind]);
               categoryId = result.lastID;
             } else {
               categoryId = category.id;
+            }
+            if (kind) {
+              const earlier = kindInFile.get(categoryId);
+              if (earlier && earlier !== kind) throw new InputError(`Kategorie „${categoryName}“ steht weiter oben unter „${earlier}“, hier unter „${kind}“.`);
+              kindInFile.set(categoryId, kind);
+              await db.run('UPDATE categories SET kind = ? WHERE id = ?', [kind, categoryId]);
             }
           }
           
@@ -1818,6 +1847,7 @@ async function start() {
         }
       }
       
+      results.withoutKind = (await db.all('SELECT name FROM categories WHERE kind IS NULL ORDER BY name COLLATE NOCASE ASC')).map(c => c.name);
       res.json(results);
     } catch (err) {
       console.error('Import error:', err);

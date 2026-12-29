@@ -58,8 +58,7 @@ function buildSettlementSlip({ summaryPaid, summaryAll, orders, items, generated
   lines.push(row('Bestellungen gesamt', String((orders || []).length)));
   lines.push(rule());
   lines.push('SPEISEN / GETRAENKE');
-  for (const kind of ['Speisen', 'Getränke', 'Sonstiges']) {
-    const k = byKind[kind];
+  for (const [kind, k] of Object.entries(byKind)) {
     lines.push(kind);
     lines.push(row(`  Menge ${k.qty}`, fmtEuro(k.all)));
     lines.push(row('  bezahlt', fmtEuro(k.paid)));

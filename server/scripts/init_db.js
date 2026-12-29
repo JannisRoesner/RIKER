@@ -16,8 +16,8 @@ async function run() {
   // seed sample categories and items if empty
   const c = await db.get('SELECT COUNT(*) as cnt FROM categories');
   if (c.cnt === 0) {
-    await db.run('INSERT INTO categories (name) VALUES (?)', 'Getränke');
-    await db.run('INSERT INTO categories (name) VALUES (?)', 'Speisen');
+    await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', ['Getränke', 'Getränke']);
+    await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', ['Speisen', 'Speisen']);
 
     await db.run('INSERT INTO items (category_id, name, price, available) VALUES (?,?,?,?)', [1, 'Wasser', 2.5, 1]);
     await db.run('INSERT INTO items (category_id, name, price, available) VALUES (?,?,?,?)', [1, 'Bier', 3.5, 1]);

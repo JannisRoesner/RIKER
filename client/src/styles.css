@@ -500,7 +500,12 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 ul.offer-lists { margin:0 0 22px }
 .offer-lists li.active { box-shadow: inset 3px 0 0 var(--success); padding-left:12px }
 .offer-active { color:#6ee7b7; font-weight:600; font-size:14px; white-space:nowrap }
-.product-name .not-offered { color:var(--warning) }
+.product-name .not-offered, .category-row .kind-missing { color:var(--warning) }
+.kind-picker { margin:0 }
+.kind-picker button.active { background:var(--primary) }
+.kind-row { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.06) }
+.kind-row > span { flex:1; min-width:0; overflow-wrap:anywhere }
+.kind-row .kind-picker { flex:0 0 200px }
 .check-group { position:relative; border:none; margin:8px 0 0; padding:0; min-width:0 }
 .check-group legend { padding:6px 0; color:var(--muted) }
 .check-group > .btn { position:absolute; top:-34px; right:0 }

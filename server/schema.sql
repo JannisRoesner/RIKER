@@ -2,7 +2,8 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS categories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL
+  name TEXT NOT NULL,
+  kind TEXT -- Bereich in der Abrechnung: Speisen oder Getränke
 );
 
 CREATE TABLE IF NOT EXISTS items (
