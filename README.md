@@ -9,7 +9,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Kellnername optional erfassbar
 - Artikel nach Kategorien gruppiert, Menge und Notizen (Sonderwünsche)
 - Pro Artikel konfigurierbare Button-Farbe (im Admin) mit automatisch lesbarer Textfarbe
-- Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral
+- Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral. Die Selbstbestellung der Gäste ist immer neutral
 - Vordefinierte Notizoptionen pro Artikel (z. B. „Ketchup, Mayo" für Pommes)
 - „Bestellung abschicken“: legt Order an, erzeugt Bon‑Datei und leert Tisch/Warenkorb
 

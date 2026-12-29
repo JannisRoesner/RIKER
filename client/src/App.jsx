@@ -175,7 +175,8 @@ function TableHeaderChip({ value, onChange }) {
   )
 }
 
-function MenuGrid({ menu, onAddItem, showColors = true }) {
+// Ohne showColors neutral, so auch immer in der Selbstbestellung der Gäste
+function MenuGrid({ menu, onAddItem, showColors = false }) {
   return (
     <div className="menu-grid">
       {menu.map(cat => (
