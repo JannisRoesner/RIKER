@@ -343,7 +343,7 @@ function ItemDialog({ item, categories, lists, onClose, onSaved }) {
           {!form.category_id && <small className="muted">Ohne Kategorie erscheint das Produkt nicht beim Bestellen.</small>}
           <label htmlFor="item-price">Preis in Euro</label>
           <input id="item-price" inputMode="decimal" placeholder="3,50" value={form.price} onChange={set('price')} />
-          <div id="choices-label" className="field-label">Auswahl (freiwillig)</div>
+          <div id="choices-label" className="field-label">Auswahl</div>
           <div className="choice-editor" role="group" aria-labelledby="choices-label">
             {choices.length > 0 && <div className="choice-row choice-head muted"><span>Name</span><span>Eigener Preis</span></div>}
             {choices.map((c, row) => (
