@@ -1,5 +1,6 @@
 const PDFDocument = require('pdfkit');
 const fs = require('fs');
+const { KINDS, UNASSIGNED } = require('./categoryKinds');
 
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
@@ -219,7 +220,7 @@ function drawTopSellers(doc, y, items, ctx) {
     doc.font('Helvetica-Bold').fontSize(8).fillColor(C.accent)
       .text(String(i + 1), MARGIN + 6, y + 4, { width: 16, lineBreak: false });
     doc.font('Helvetica').fontSize(8).fillColor(C.ink)
-      .text(row.name || '—', MARGIN + 22, y + 4, { width: nameW, ellipsis: true, lineBreak: false });
+      .text(row.name || '—', MARGIN + 22, y + 4, { width: nameW, height: 10, ellipsis: true });
     const fillW = Math.max(qty ? 4 : 0, (qty / maxQty) * barW);
     drawRounded(doc, barX, y + 5, barW, 8, 3, C.line);
     if (fillW) drawRounded(doc, barX, y + 5, fillW, 8, 3, C.all);
@@ -324,8 +325,27 @@ function drawTimeseries(doc, y, series, ctx) {
   return y + 20;
 }
 
+// Höhe einer Tabellenzeile. Lange Texte brechen um, dann wächst die Zeile mit.
+function tableRowHeight(doc, columns, row) {
+  doc.font('Helvetica').fontSize(8);
+  const heights = columns.map(col => doc.heightOfString(String(col.value(row)), { width: col.width - 10 }));
+  return Math.max(17, Math.max(...heights) + 8);
+}
+
+function drawTableRow(doc, columns, row, index, y, rowH, color) {
+  if (index % 2 === 0) drawRect(doc, MARGIN, y, CONTENT_W, rowH, C.zebra);
+  doc.save();
+  doc.strokeColor(C.line).lineWidth(0.3).moveTo(MARGIN, y + rowH).lineTo(PAGE_W - MARGIN, y + rowH).stroke();
+  doc.restore();
+  let x = MARGIN + 8;
+  doc.font('Helvetica').fontSize(8).fillColor(color);
+  for (const col of columns) {
+    doc.text(String(col.value(row)), x, y + 4.5, { width: col.width - 10, align: col.align || 'left' });
+    x += col.width;
+  }
+}
+
 function drawTable(doc, { y, ctx, columns, rows, emptyText }) {
-  const rowH = 17;
   const headerH = 20;
 
   function drawHeader(atY) {
@@ -339,7 +359,7 @@ function drawTable(doc, { y, ctx, columns, rows, emptyText }) {
     return atY + headerH;
   }
 
-  y = needPage(doc, y, headerH + rowH * 3, ctx);
+  y = needPage(doc, y, headerH + 51, ctx);
   y = drawHeader(y);
 
   if (!rows.length) {
@@ -349,29 +369,12 @@ function drawTable(doc, { y, ctx, columns, rows, emptyText }) {
   }
 
   for (let i = 0; i < rows.length; i++) {
+    const rowH = tableRowHeight(doc, columns, rows[i]);
     if (y + rowH > CONTENT_BOTTOM) {
       y = startPage(doc, ctx, false);
       y = drawHeader(y);
     }
-    if (i % 2 === 0) drawRect(doc, MARGIN, y, CONTENT_W, rowH, C.zebra);
-    doc.save();
-    doc.strokeColor(C.line).lineWidth(0.3).moveTo(MARGIN, y + rowH).lineTo(PAGE_W - MARGIN, y + rowH).stroke();
-    doc.restore();
-
-    let x = MARGIN + 8;
-    doc.font('Helvetica').fontSize(8).fillColor(C.ink);
-    for (const col of columns) {
-      const val = col.value(rows[i]);
-      if (col.color) doc.fillColor(col.color(rows[i]));
-      else doc.fillColor(C.ink);
-      doc.text(String(val), x, y + 4.5, {
-        width: col.width - 10,
-        align: col.align || 'left',
-        ellipsis: true,
-        lineBreak: false
-      });
-      x += col.width;
-    }
+    drawTableRow(doc, columns, rows[i], i, y, rowH, C.ink);
     y += rowH;
   }
   return y + 10;
@@ -395,13 +398,12 @@ function priceRange(product) {
 
 function drawProductCatalog(doc, y, products, ctx) {
   const groups = groupProducts(products);
-  const rowH = 17;
   const headerH = 20;
   const columns = [
-    { label: 'Artikel', width: CONTENT_W - 80 - 70 - 140, value: r => r.name || '—' },
+    { label: 'Artikel', width: CONTENT_W - 80 - 60 - 200, value: r => r.name || '—' },
     { label: 'Preis', width: 80, align: 'right', value: r => priceRange(r) },
-    { label: 'Status', width: 70, value: r => (Number(r.available) === 0 ? 'inaktiv' : 'aktiv') },
-    { label: 'Optionen', width: 140, value: r => (r.variants?.length ? r.variants.map(v => `${v.name} ${fmtEuro(v.price)}`).join(', ') : r.note_options) || '—' }
+    { label: 'Status', width: 60, value: r => (Number(r.available) === 0 ? 'inaktiv' : 'aktiv') },
+    { label: 'Optionen', width: 200, value: r => (r.variants?.length ? r.variants.map(v => `${v.name} ${fmtEuro(v.price)}`).join(', ') : r.note_options) || '—' }
   ];
 
   function drawHeader(atY) {
@@ -422,39 +424,24 @@ function drawProductCatalog(doc, y, products, ctx) {
   }
 
   for (const [cat, rows] of groups) {
-    y = needPage(doc, y, headerH + rowH * 3, ctx);
+    y = needPage(doc, y, headerH + 51, ctx);
     drawRounded(doc, MARGIN, y, CONTENT_W, 18, 3, C.band);
     doc.font('Helvetica-Bold').fontSize(9).fillColor(C.accent)
-      .text(cat, MARGIN + 8, y + 4, { width: CONTENT_W - 16, lineBreak: false });
+      .text(cat, MARGIN + 8, y + 4, { width: CONTENT_W - 16, height: 11, ellipsis: true });
     y += 22;
     y = drawHeader(y);
 
     rows.forEach((row, i) => {
+      const rowH = tableRowHeight(doc, columns, row);
       if (y + rowH > CONTENT_BOTTOM) {
         y = startPage(doc, ctx, false);
         drawRounded(doc, MARGIN, y, CONTENT_W, 18, 3, C.band);
         doc.font('Helvetica-Bold').fontSize(9).fillColor(C.accent)
-          .text(`${cat}  (Fortsetzung)`, MARGIN + 8, y + 4, { width: CONTENT_W - 16, lineBreak: false });
+          .text(`${cat}  (Fortsetzung)`, MARGIN + 8, y + 4, { width: CONTENT_W - 16, height: 11, ellipsis: true });
         y += 22;
         y = drawHeader(y);
       }
-      if (i % 2 === 0) drawRect(doc, MARGIN, y, CONTENT_W, rowH, C.zebra);
-      doc.save();
-      doc.strokeColor(C.line).lineWidth(0.3).moveTo(MARGIN, y + rowH).lineTo(PAGE_W - MARGIN, y + rowH).stroke();
-      doc.restore();
-      let x = MARGIN + 8;
-      doc.font('Helvetica').fontSize(8);
-      for (const col of columns) {
-        const inactive = Number(row.available) === 0;
-        doc.fillColor(inactive ? C.muted : C.ink);
-        doc.text(String(col.value(row)), x, y + 4.5, {
-          width: col.width - 10,
-          align: col.align || 'left',
-          ellipsis: true,
-          lineBreak: false
-        });
-        x += col.width;
-      }
+      drawTableRow(doc, columns, row, i, y, rowH, Number(row.available) === 0 ? C.muted : C.ink);
       y += rowH;
     });
     y += 12;
@@ -462,29 +449,18 @@ function drawProductCatalog(doc, y, products, ctx) {
   return y;
 }
 
-function classifyKind(category, name) {
-  const cat = String(category || '').toLowerCase();
-  const nm = String(name || '').toLowerCase();
-  const blob = `${cat} ${nm}`;
-  if (/getränk/.test(cat) || /drink|beverage/.test(cat)) return 'Getränke';
-  if (/speise|essen|imbiss|küche/.test(cat)) return 'Speisen';
-  if (/wein|bier|cola|saft|schorle|aperol|sekt|wasser|radler|pils|kölsch|altbier|sprudel|limo|limonade|kaffee|tee|schnaps|korn|fanta|sprite|orangensaft|apfelsaft|a-sauer|a-süß|a-süss/.test(blob)) return 'Getränke';
-  if (/wurst|brötchen|pommes|brezel|kuchen|flammkuchen|mett|fleisch|salat|suppe|pizza|snack|semmel|laugen|hotdog|frikadelle/.test(blob)) return 'Speisen';
-  return 'Sonstiges';
-}
-
+// Umsatz je Bereich. „Nicht zugeordnet“ erscheint nur, wenn es dort Verkäufe gibt.
 function summarizeByKind(items) {
-  const kinds = ['Speisen', 'Getränke', 'Sonstiges'];
   const out = {};
-  for (const k of kinds) out[k] = { all: 0, paid: 0, open: 0, qty: 0 };
+  for (const k of KINDS) out[k] = { all: 0, paid: 0, open: 0, qty: 0 };
   for (const it of items || []) {
-    const kind = classifyKind(it.category, it.name);
+    const row = out[it.kind || UNASSIGNED] ??= { all: 0, paid: 0, open: 0, qty: 0 };
     const all = Number(it.revenueAll != null ? it.revenueAll : it.revenuePaid) || 0;
     const paid = Number(it.revenuePaid) || 0;
-    out[kind].all += all;
-    out[kind].paid += paid;
-    out[kind].open += Math.max(0, all - paid);
-    out[kind].qty += Number(it.soldQty) || 0;
+    row.all += all;
+    row.paid += paid;
+    row.open += Math.max(0, all - paid);
+    row.qty += Number(it.soldQty) || 0;
   }
   return out;
 }
@@ -560,11 +536,17 @@ function drawTocLine(doc, y, number, title, page) {
 function drawTaxBreakdown(doc, y, items, ctx) {
   y = sectionHeading(doc, y, '02', 'Aufschlüsselung Speisen und Getränke');
   doc.font('Helvetica').fontSize(8).fillColor(C.muted)
-    .text('Zuordnung nach Kategorie (Getränke / Speisen) sowie Namensheuristik. Dient der Dokumentation gegenüber dem Finanzamt.', MARGIN, y, { width: CONTENT_W });
+    .text('Zuordnung nach dem Bereich, der bei jeder Kategorie hinterlegt ist. Dient der Dokumentation gegenüber dem Finanzamt.', MARGIN, y, { width: CONTENT_W });
   y += 18;
 
   const summary = summarizeByKind(items);
-  const kinds = ['Speisen', 'Getränke', 'Sonstiges'];
+  const kinds = Object.keys(summary);
+  if (summary[UNASSIGNED]) {
+    const names = [...new Set(items.filter(it => !it.kind).map(it => it.category || 'ohne Kategorie'))].join(', ');
+    const text = `Achtung: Bei diesen Kategorien fehlt der Bereich: ${names}. Bitte im Admin-Bereich unter Produkte, Kategorien eintragen und den Bericht neu erstellen.`;
+    doc.font('Helvetica-Bold').fontSize(8).fillColor(C.danger).text(text, MARGIN, y, { width: CONTENT_W });
+    y += doc.heightOfString(text, { width: CONTENT_W }) + 8;
+  }
   const cols = [
     { label: 'Bereich', width: 110 },
     { label: 'Menge', width: 70, align: 'right' },
@@ -590,7 +572,7 @@ function drawTaxBreakdown(doc, y, items, ctx) {
     if (i % 2 === 0) drawRect(doc, MARGIN, y, CONTENT_W, rowH, C.zebra);
     const vals = [kind, String(row.qty), fmtEuro(row.all), fmtEuro(row.paid), fmtEuro(row.open)];
     x = MARGIN + 8;
-    doc.font(i === 2 ? 'Helvetica' : 'Helvetica-Bold').fontSize(9).fillColor(C.ink);
+    doc.font(i >= 2 ? 'Helvetica' : 'Helvetica-Bold').fontSize(9).fillColor(C.ink);
     cols.forEach((col, ci) => {
       doc.text(vals[ci], x, y + 5, { width: col.width - 10, align: col.align || 'left', lineBreak: false });
       x += col.width;
@@ -611,7 +593,7 @@ function drawTaxBreakdown(doc, y, items, ctx) {
   const barMax = Math.max(totAll, 1);
   doc.font('Helvetica-Bold').fontSize(10).fillColor(C.ink).text('Umsatzanteile nach Bereich', MARGIN, y);
   y += 16;
-  const colors = { Speisen: C.all, Getränke: C.paid, Sonstiges: C.open };
+  const colors = { Speisen: C.all, Getränke: C.paid, Sonstiges: C.open, [UNASSIGNED]: C.danger };
   for (const kind of kinds) {
     const w = Math.max(summary[kind].all > 0 ? 4 : 0, (summary[kind].all / barMax) * CONTENT_W);
     drawRounded(doc, MARGIN, y, CONTENT_W, 10, 4, C.line);
@@ -765,4 +747,4 @@ function buildCompleteReport({ summaryPaid, summaryAll, orders, items, products,
   });
 }
 
-module.exports = { buildCompleteReport, summarizeByKind, classifyKind };
+module.exports = { buildCompleteReport, summarizeByKind };

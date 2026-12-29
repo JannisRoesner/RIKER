@@ -139,6 +139,15 @@ function ProductsSection({ onRefreshMenu }) {
         ))}
       </div>
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
+      {items && categories.some(c => !c.kind) && (
+        <div className="warning-box" role="alert">
+          <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
+          <div>
+            Für die Abrechnung fehlt noch, ob es Speisen oder Getränke sind: <strong>{categories.filter(c => !c.kind).map(c => c.name).join(', ')}</strong>.{' '}
+            {tab === 'categories' ? 'Bitte auf „Bearbeiten“ tippen und den Bereich wählen.' : <button className="btn btn-ghost btn-sm" onClick={() => setTab('categories')}>Jetzt eintragen</button>}
+          </div>
+        </div>
+      )}
       {items && tab === 'items' && <OptionRequiredSwitch />}
       {items && tab === 'items' && <ItemList items={items} categories={categories} offers={offers} onChanged={changed} />}
       {items && tab === 'categories' && <CategoryList items={items} categories={categories} onChanged={changed} />}
@@ -448,66 +457,105 @@ function EntryForm({ id, label, button, emptyMessage, clean = v => v, onSubmit, 
   )
 }
 
+const KINDS = [
+  ['Speisen', ''],
+  ['Getränke', 'auch Spirituosen'],
+  ['Sonstiges', 'weder Essen noch Trinken, z. B. Eintritt']
+]
+
 function CategoryList({ items, categories, onChanged }) {
-  const [error, setError] = useState('')
-
-  async function run(action) {
-    setError('')
-    try {
-      await action()
-      await onChanged()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
-  async function add(name) {
-    setError('')
-    if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error(`Die Kategorie „${name}“ gibt es schon.`)
-    await send('api/admin/categories', 'POST', { name })
-    await onChanged()
-    return `Kategorie „${name}“ hinzugefügt.`
-  }
-
-  function rename(c) {
-    const next = prompt('Neuer Name für ' + c.name, c.name)?.trim()
-    if (next && next !== c.name) run(() => send('api/admin/categories/' + c.id, 'PUT', { name: next }))
-  }
-
-  function remove(c, count) {
-    if (count > 0) return setError(`„${c.name}“ enthält noch ${count === 1 ? '1 Produkt' : `${count} Produkte`}. Verschiebe oder lösche sie zuerst.`)
-    if (confirm(`Kategorie „${c.name}“ löschen?`)) run(() => send('api/admin/categories/' + c.id, 'DELETE'))
-  }
+  const [editing, setEditing] = useState(null) // Kategorie oder {} für eine neue
 
   return (
     <>
-      <EntryForm
-        id="new-category"
-        label="Name der neuen Kategorie"
-        placeholder="z. B. Spirituosen"
-        button="Kategorie hinzufügen"
-        emptyMessage="Bitte hier zuerst einen Namen eintippen."
-        autoComplete="off"
-        onSubmit={add}
-      />
-      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="list-toolbar">
+        <button className="btn btn-primary" onClick={() => setEditing({})}>Neue Kategorie</button>
+      </div>
       {categories.length === 0 && <p className="muted">Noch keine Kategorien.</p>}
       <ul>
-        {categories.map(c => {
-          const count = items.filter(it => it.category_id === c.id).length
-          return (
-            <li key={c.id} className="category-row">
-              <div>
-                {c.name}
-                <small className="muted">{count === 1 ? '1 Produkt' : `${count} Produkte`}</small>
-              </div>
-              <button className="btn btn-ghost btn-sm" onClick={() => rename(c)}>Umbenennen</button>
-              <button className="btn btn-danger-ghost btn-sm" onClick={() => remove(c, count)}>Löschen</button>
-            </li>
-          )
-        })}
+        {categories.map(c => (
+          <li key={c.id} className="category-row">
+            <div>
+              {c.name}
+              <small className="muted">{productCount(items.filter(it => it.category_id === c.id).length)}</small>
+            </div>
+            <span className={c.kind ? 'muted' : 'kind-missing'}>{c.kind || 'Bereich fehlt'}</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => setEditing(c)} aria-label={`${c.name} bearbeiten`}>Bearbeiten</button>
+          </li>
+        ))}
       </ul>
+      {editing && (
+        <CategoryDialog
+          category={editing}
+          categories={categories}
+          count={items.filter(it => it.category_id === editing.id).length}
+          onClose={() => setEditing(null)}
+          onSaved={async () => { await onChanged(); setEditing(null) }}
+        />
+      )}
     </>
+  )
+}
+
+function CategoryDialog({ category, categories, count, onClose, onSaved }) {
+  const isNew = !category.id
+  const [name, setName] = useState(category.name || '')
+  const [kind, setKind] = useState(category.kind || '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function run(action) {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      await onSaved()
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+
+  function save(e) {
+    e.preventDefault()
+    const newName = name.trim()
+    if (!newName) return setError('Bitte einen Namen eingeben.')
+    if (categories.some(c => c.id !== category.id && c.name.toLowerCase() === newName.toLowerCase())) return setError(`Die Kategorie „${newName}“ gibt es schon.`)
+    if (!kind) return setError('Bitte antippen, wozu die Kategorie zählt.')
+    run(() => send('api/admin/categories' + (isNew ? '' : '/' + category.id), isNew ? 'POST' : 'PUT', { name: newName, kind }))
+  }
+
+  function remove() {
+    if (count > 0) return setError(`„${category.name}“ enthält noch ${productCount(count)}. Verschiebe oder lösche sie zuerst.`)
+    if (confirm(`Kategorie „${category.name}“ löschen?`)) run(() => send('api/admin/categories/' + category.id, 'DELETE'))
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={isNew ? 'Neue Kategorie' : 'Kategorie bearbeiten'} onClick={e => e.stopPropagation()}>
+        <h3>{isNew ? 'Neue Kategorie' : 'Kategorie bearbeiten'}</h3>
+        <form className="stack-form" onSubmit={save} noValidate>
+          <label htmlFor="category-name">Name</label>
+          <input id="category-name" placeholder="z. B. Spirituosen" autoComplete="off" value={name} onChange={e => { setName(e.target.value); setError('') }} autoFocus={isNew} />
+          <fieldset className="check-group">
+            <legend>Zählt in der Abrechnung zu</legend>
+            {KINDS.map(([value, hint]) => (
+              <label key={value} className="check-row">
+                <input type="radio" name="category-kind" checked={kind === value} onChange={() => { setKind(value); setError('') }} />
+                <span>{value}{hint && <small className="muted"> ({hint})</small>}</span>
+              </label>
+            ))}
+          </fieldset>
+          <small className="muted">Danach teilen PDF-Bericht und Abrechnungszettel den Umsatz auf, auch für schon verkaufte Artikel.</small>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Moment…' : 'Speichern'}</button>
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Abbrechen</button>
+            {!isNew && <button type="button" className="btn btn-danger-ghost push-right" onClick={remove} disabled={busy}>Löschen</button>}
+          </div>
+        </form>
+      </div>
+    </div>
   )
 }
 
@@ -1264,6 +1312,9 @@ function ImportProductsModal({ onClose, onSuccess }) {
           message += `\n... und ${data.errors.length - 10} weitere`
         }
       }
+      if (data.withoutKind?.length) {
+        message += `\n\nBitte noch unter „Kategorien“ eintragen, ob es Speisen oder Getränke sind: ${data.withoutKind.join(', ')}`
+      }
       alert(message)
       onSuccess?.()
       onClose()
@@ -1281,10 +1332,10 @@ function ImportProductsModal({ onClose, onSuccess }) {
         
         <div style={{ marginBottom: 16 }}>
           <div className="muted" style={{fontSize: 12, marginBottom: 8}}>
-            Excel-Datei mit Spalten: <strong>Produktname, Kategorie, Preis, Optionen</strong>
+            Excel-Datei mit Spalten: <strong>Produktname, Kategorie, Preis, Optionen, Bereich</strong>
           </div>
           <div className="muted" style={{fontSize: 11}}>
-            Verschiedene Preise stehen bei den Optionen, z. B. <strong>Käse, Lachs=4,50</strong>. Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
+            Verschiedene Preise stehen bei den Optionen, z. B. <strong>Käse, Lachs=4,50</strong>. Der Bereich gilt für die Kategorie in der Abrechnung: <strong>Speisen, Getränke oder Sonstiges</strong>. Ohne Angabe bleibt er, wie er ist. Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
           </div>
         </div>
         
