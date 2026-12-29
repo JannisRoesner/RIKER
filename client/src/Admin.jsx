@@ -496,17 +496,18 @@ function TablesSection() {
         ))}
       </div>
     </div>
-    <AutoPaidPanel tables={tables || []} allPaid={settings?.autoPaidAll} onTable={setAutoPaid} onAll={next => saveSettings({ autoPaidAll: next })} />
+    <AutoPaidPanel tables={tables || []} allPaid={settings?.autoPaidAll} selfOrdering={!!settings?.guestOrderingEnabled} onTable={setAutoPaid} onAll={next => saveSettings({ autoPaidAll: next })} />
     </>
   )
 }
 
 const AUTO_PAID_WARNING = 'Offene Beträge erscheinen dann nicht mehr unter „Bezahlen“. Wer nicht sofort kassiert, dem fehlt das Geld in der Kasse. Zurücknehmen lässt sich „bezahlt“ nicht.'
 
-function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
+function AutoPaidPanel({ tables, allPaid, selfOrdering, onTable, onAll }) {
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const scope = `an jedem Tisch, auch von Kellnern${selfOrdering ? ' und bei Selbstbestellungen von Gästen' : ''}`
   const active = tables.filter(t => t.auto_paid)
   const available = tables.filter(t => !t.auto_paid)
 
@@ -526,7 +527,7 @@ function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
   }
 
   function toggleAll(next) {
-    if (next && !confirm(`Wirklich ALLE neuen Bestellungen sofort als bezahlt markieren, an jedem Tisch, auch von Kellnern und Gästen?\n\n${AUTO_PAID_WARNING}`)) return
+    if (next && !confirm(`Wirklich ALLE neuen Bestellungen sofort als bezahlt markieren, ${scope}?\n\n${AUTO_PAID_WARNING}`)) return
     save(() => onAll(next))
   }
 
@@ -557,7 +558,9 @@ function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
           </div>
         ))}
       </div>
-      <p className="muted hint">Gäste-Bestellungen an diesen Tischen bleiben offen, weil dabei niemand kassiert.</p>
+      {selfOrdering && !allPaid && (
+        <p className="muted hint">Selbstbestellungen von Gästen an diesen Tischen bleiben offen, weil dabei niemand kassiert.</p>
+      )}
       <label className="switch-row auto-paid-all">
         <span className="switch">
           <input type="checkbox" checked={!!allPaid} disabled={allPaid === undefined || busy} onChange={e => toggleAll(e.target.checked)} />
@@ -568,7 +571,7 @@ function AutoPaidPanel({ tables, allPaid, onTable, onAll }) {
       {allPaid && (
         <div className="warning-box active" role="alert">
           <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
-          <span><strong>Eingeschaltet:</strong> Jede neue Bestellung gilt sofort als bezahlt, an jedem Tisch, auch von Kellnern und Gästen.</span>
+          <span><strong>Eingeschaltet:</strong> Jede neue Bestellung gilt sofort als bezahlt, {scope}.</span>
         </div>
       )}
     </div>
@@ -651,17 +654,22 @@ function SettingsSection() {
 
 function GuestPanel() {
   const [enabled, setEnabled] = useState(null) // null = noch nicht geladen
+  const [allPaid, setAllPaid] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  function apply(settings) {
+    setEnabled(!!settings.guestOrderingEnabled)
+    setAllPaid(!!settings.autoPaidAll)
+  }
+
   useEffect(() => {
-    send('api/admin/settings', 'GET').then(d => setEnabled(!!d.guestOrderingEnabled)).catch(() => {})
+    send('api/admin/settings', 'GET').then(apply).catch(() => {})
   }, [])
 
   async function toggle(next) {
     setBusy(true)
     try {
-      const d = await send('api/admin/settings', 'POST', { guestOrderingEnabled: next })
-      setEnabled(!!d.guestOrderingEnabled)
+      apply(await send('api/admin/settings', 'POST', { guestOrderingEnabled: next }))
     } catch {
       alert('Einstellung konnte nicht gespeichert werden')
     } finally {
@@ -671,7 +679,7 @@ function GuestPanel() {
 
   return (
     <div className="panel">
-      <h3>Gäste-Bestellung <span className="badge experimental">experimentell</span></h3>
+      <h3>Selbstbestellung durch Gäste <span className="badge experimental">experimentell</span></h3>
       <p className="muted" style={{ marginTop: 0 }}>Gäste bestellen selbst über den Link ihres Tischs. Auf dem Bon steht dann „GAST“ und der Name.</p>
       <label className="switch-row">
         <span className="switch">
@@ -681,6 +689,12 @@ function GuestPanel() {
         <span>{enabled === null ? 'Wird geladen…' : enabled ? 'Eingeschaltet' : 'Ausgeschaltet'}</span>
       </label>
       {enabled && <p className="muted hint">Link für Tisch 5: <code>{window.location.origin}/5</code></p>}
+      {enabled && allPaid && (
+        <div className="warning-box active" role="alert">
+          <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
+          <span><strong>Achtung:</strong> Unter „Tische“ ist „Alle Bestellungen automatisch bezahlt“ eingeschaltet. Auch Selbstbestellungen gelten damit sofort als bezahlt.</span>
+        </div>
+      )}
     </div>
   )
 }
