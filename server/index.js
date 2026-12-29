@@ -15,7 +15,7 @@ const {
 } = require('docx');
 const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
-const { guessKind, initCategoryKinds, parseKind } = require('./categoryKinds');
+const { initCategoryKinds, parseKind } = require('./categoryKinds');
 const security = require('./security');
 const { getLegal, saveLegal } = require('./legal');
 const offerLists = require('./offerLists');
@@ -230,7 +230,7 @@ async function start() {
     console.warn('Migration check failed:', err.message || err);
   }
 
-  // Migration: Bereich der Kategorien (Speisen, Getränke, Sonstiges)
+  // Migration: Bereich der Kategorien (Speisen oder Getränke)
   await initCategoryKinds(db);
 
   // Migration: Tische, deren Bestellungen sofort als bezahlt gelten (z. B. Theke)
@@ -664,9 +664,12 @@ async function start() {
       rows = await db.all(`SELECT o.* FROM orders o WHERE ${where.join(' AND ')} ORDER BY o.created_at DESC`, params);
     } else if (status) rows = await db.all('SELECT * FROM orders WHERE status = ? ORDER BY created_at DESC', status);
     else rows = await db.all('SELECT * FROM orders ORDER BY created_at DESC');
+    // SPOCK2 verteilt die Bons nach category und kennt dort nur Speisen und Getränke.
+    // Die eigene Küchenansicht fragt mit view=kitchen nach den echten Kategorien.
+    const categorySql = req.query.view === 'kitchen' ? 'c.name' : 'COALESCE(c.kind, c.name)';
     // attach items with category info
     for (const o of rows) {
-      const items = await db.all(`SELECT oi.*, i.name, i.note_options, COALESCE(oi.unit_price, i.price) as price, i.category_id, c.name as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
+      const items = await db.all(`SELECT oi.*, i.name, i.note_options, COALESCE(oi.unit_price, i.price) as price, i.category_id, ${categorySql} as category FROM order_items oi JOIN items i ON oi.item_id = i.id LEFT JOIN categories c ON i.category_id = c.id WHERE oi.order_id = ? ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, o.id);
       o.items = items.map(({ note_options, ...it }) => ({ ...it, ...itemChoices.orderedLine(it.name, it.variant, it.notes, note_options) }));
     }
     res.json(rows);
@@ -737,12 +740,12 @@ async function start() {
     res.json(rows);
   });
 
-  // Ohne kind, z. B. aus einem noch offenen alten Admin-Bereich, zählt der Name
+  // Ohne kind, z. B. aus einem noch offenen alten Admin-Bereich, fragt RIKER später danach
   app.post('/api/admin/categories', async (req, res) => {
     const { name, kind } = req.body;
     if (!name) return res.status(400).json({ error: 'name required' });
     await answer(res, async () => {
-      const newKind = kind === undefined ? guessKind(name) : parseKind(kind);
+      const newKind = kind === undefined ? null : parseKind(kind);
       const result = await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', [name, newKind]);
       return { id: result.lastID, name, kind: newKind };
     });
@@ -1805,7 +1808,7 @@ async function start() {
           if (categoryName) {
             let category = await db.get('SELECT id FROM categories WHERE name = ?', categoryName);
             if (!category) {
-              const result = await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', [categoryName, kind || guessKind(categoryName)]);
+              const result = await db.run('INSERT INTO categories (name, kind) VALUES (?, ?)', [categoryName, kind]);
               categoryId = result.lastID;
             } else {
               categoryId = category.id;

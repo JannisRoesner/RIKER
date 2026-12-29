@@ -572,7 +572,7 @@ function drawTaxBreakdown(doc, y, items, ctx) {
     if (i % 2 === 0) drawRect(doc, MARGIN, y, CONTENT_W, rowH, C.zebra);
     const vals = [kind, String(row.qty), fmtEuro(row.all), fmtEuro(row.paid), fmtEuro(row.open)];
     x = MARGIN + 8;
-    doc.font(i >= 2 ? 'Helvetica' : 'Helvetica-Bold').fontSize(9).fillColor(C.ink);
+    doc.font('Helvetica-Bold').fontSize(9).fillColor(C.ink);
     cols.forEach((col, ci) => {
       doc.text(vals[ci], x, y + 5, { width: col.width - 10, align: col.align || 'left', lineBreak: false });
       x += col.width;
@@ -593,7 +593,7 @@ function drawTaxBreakdown(doc, y, items, ctx) {
   const barMax = Math.max(totAll, 1);
   doc.font('Helvetica-Bold').fontSize(10).fillColor(C.ink).text('Umsatzanteile nach Bereich', MARGIN, y);
   y += 16;
-  const colors = { Speisen: C.all, Getränke: C.paid, Sonstiges: C.open, [UNASSIGNED]: C.danger };
+  const colors = { Speisen: C.all, Getränke: C.paid, [UNASSIGNED]: C.danger };
   for (const kind of kinds) {
     const w = Math.max(summary[kind].all > 0 ? 4 : 0, (summary[kind].all / barMax) * CONTENT_W);
     drawRounded(doc, MARGIN, y, CONTENT_W, 10, 4, C.line);

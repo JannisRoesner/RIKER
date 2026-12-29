@@ -353,10 +353,9 @@ async function main() {
     const importRows = (rows) => importBuffer(Buffer.from('Produktname,Kategorie,Preis,Optionen,Bereich\n' + rows.join('\n')), 'smoke.csv');
     check('invalid category kind rejected (400)', (await catApi('', 'POST', { name: 'Smoke X', kind: 'Obst' })).status === 400);
     const cat = await catApi('', 'POST', { name: 'Smoke Tombola' });
-    check('unclear category stays without kind', cat.status === 200 && cat.kind === null);
-    const clear = await catApi('', 'POST', { name: 'Smoke Spirituosen' });
-    check('clear category name sets the kind', clear.kind === 'Getränke');
-    await catApi(`/${clear.id}`, 'DELETE');
+    check('category without kind stays unassigned', cat.status === 200 && cat.kind === null);
+    check('only food and drinks are allowed (400)', (await catApi(`/${cat.id}`, 'PUT', { kind: 'Sonstiges' })).status === 400);
+    const feedCategory = async (query) => (await (await fetch(base + '/api/orders?status=open' + query)).json()).find(o => o.id === kindOrder.id).items[0].category;
     // Der Artikelname darf die Zuordnung nicht beeinflussen
     const { id: kindItem } = await (await fetch(base + '/api/admin/items', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'Smoke Wurst', price: 2, available: 1, category_id: cat.id }) })).json();
     const slipBefore = await slipText();
@@ -364,7 +363,10 @@ async function main() {
     let slipNow = await slipText();
     check('sales without kind are listed separately', kindQty(slipNow, 'Nicht zugeordnet') === kindQty(slipBefore, 'Nicht zugeordnet') + 3 && kindQty(slipNow, 'Speisen') === kindQty(slipBefore, 'Speisen'));
     check('PDF report with category without kind', (await fetch(base + '/api/admin/export-report')).status === 200);
+    check('SPOCK2 feed keeps the name without kind', await feedCategory('') === 'Smoke Tombola');
     await catApi(`/${cat.id}`, 'PUT', { kind: 'Getränke' });
+    check('SPOCK2 feed sends the kind', await feedCategory('') === 'Getränke' && await feedCategory('&station=smoke_kind') === 'Getränke');
+    check('kitchen view keeps the category name', await feedCategory('&view=kitchen') === 'Smoke Tombola');
     slipNow = await slipText();
     check('kind of the category decides the settlement', kindQty(slipNow, 'Getränke') === kindQty(slipBefore, 'Getränke') + 3 && kindQty(slipNow, 'Nicht zugeordnet') === kindQty(slipBefore, 'Nicht zugeordnet'));
     check('settlement slip keeps its width for SPOCK2', slipNow.split('\n').every(l => l.length <= 42));
@@ -372,8 +374,8 @@ async function main() {
     check('renaming keeps the kind', await kindOf(cat.id) === 'Getränke');
     await importRows(['Smoke Wurst,Smoke Los,2,,']);
     check('import without kind keeps it', await kindOf(cat.id) === 'Getränke');
-    const kindImport = await importRows(['Smoke Wurst,Smoke Los,2,,Sonstiges', 'Smoke Wurst,Smoke Los,2,,Speisen', 'Smoke Wurst,Smoke Los,2,,Obst']);
-    check('import sets the kind, reports conflicts', await kindOf(cat.id) === 'Sonstiges' && kindImport.body.errors.length === 2, JSON.stringify(kindImport.body.errors));
+    const kindImport = await importRows(['Smoke Wurst,Smoke Los,2,,Speisen', 'Smoke Wurst,Smoke Los,2,,Getränke', 'Smoke Wurst,Smoke Los,2,,Obst']);
+    check('import sets the kind, reports conflicts', await kindOf(cat.id) === 'Speisen' && kindImport.body.errors.length === 2, JSON.stringify(kindImport.body.errors));
     await db.run('DELETE FROM order_items WHERE order_id = ?', kindOrder.id);
     await db.run('DELETE FROM orders WHERE id = ?', kindOrder.id);
     await fetch(base + `/api/admin/items/${kindItem}`, { method: 'DELETE' });

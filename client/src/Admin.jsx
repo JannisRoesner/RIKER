@@ -143,8 +143,8 @@ function ProductsSection({ onRefreshMenu }) {
         <div className="warning-box" role="alert">
           <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
           <div>
-            Für die Abrechnung fehlt noch, ob es Speisen oder Getränke sind: <strong>{categories.filter(c => !c.kind).map(c => c.name).join(', ')}</strong>.{' '}
-            {tab === 'categories' ? 'Bitte auf „Bearbeiten“ tippen und den Bereich wählen.' : <button className="btn btn-ghost btn-sm" onClick={() => setTab('categories')}>Jetzt eintragen</button>}
+            Für Abrechnung und Bon-Druck fehlt noch, ob es Speisen oder Getränke sind: <strong>{categories.filter(c => !c.kind).map(c => c.name).join(', ')}</strong>.{' '}
+            {tab === 'categories' ? 'Bitte auf „Bearbeiten“ tippen und wählen.' : <button className="btn btn-ghost btn-sm" onClick={() => setTab('categories')}>Jetzt eintragen</button>}
           </div>
         </div>
       )}
@@ -457,11 +457,67 @@ function EntryForm({ id, label, button, emptyMessage, clean = v => v, onSubmit, 
   )
 }
 
-const KINDS = [
-  ['Speisen', ''],
-  ['Getränke', 'auch Spirituosen'],
-  ['Sonstiges', 'weder Essen noch Trinken, z. B. Eintritt']
-]
+const KINDS = ['Speisen', 'Getränke']
+
+function KindPicker({ label, value, onChange }) {
+  return (
+    <div className="segments kind-picker" role="group" aria-label={label}>
+      {KINDS.map(kind => (
+        <button key={kind} type="button" className={value === kind ? 'active' : ''} aria-pressed={value === kind} onClick={() => onChange(kind)}>{kind}</button>
+      ))}
+    </div>
+  )
+}
+
+// Fragt nach dem Update einmal alle Kategorien ab, bei denen noch nicht steht,
+// ob es Speisen oder Getränke sind. Erscheint wieder, solange welche fehlen.
+export function CategoryKindsSetup({ onSaved }) {
+  const [missing, setMissing] = useState([])
+  const [chosen, setChosen] = useState({}) // id -> Bereich
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    send('api/admin/categories', 'GET').then(cats => setMissing(cats.filter(c => !c.kind))).catch(() => {})
+  }, [])
+
+  if (missing.length === 0) return null
+
+  async function save() {
+    const open = missing.filter(c => !chosen[c.id])
+    if (open.length) return setError(`Bitte noch wählen: ${open.map(c => c.name).join(', ')}.`)
+    setBusy(true)
+    setError('')
+    try {
+      for (const c of missing) await send('api/admin/categories/' + c.id, 'PUT', { kind: chosen[c.id] })
+      setMissing([])
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Speisen oder Getränke?">
+        <h3>Speisen oder Getränke?</h3>
+        <p className="muted">Bitte wähle für jede Kategorie, was sie ist. Danach richten sich die Abrechnung für die Steuer und welcher Drucker den Bon bekommt.</p>
+        {missing.map(c => (
+          <div key={c.id} className="kind-row">
+            <span>{c.name}</span>
+            <KindPicker label={c.name} value={chosen[c.id]} onChange={kind => { setChosen(ch => ({ ...ch, [c.id]: kind })); setError('') }} />
+          </div>
+        ))}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="actions">
+          <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? 'Moment…' : 'Speichern'}</button>
+          <button className="btn btn-ghost" onClick={() => setMissing([])} disabled={busy}>Später</button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function CategoryList({ items, categories, onChanged }) {
   const [editing, setEditing] = useState(null) // Kategorie oder {} für eine neue
@@ -479,7 +535,7 @@ function CategoryList({ items, categories, onChanged }) {
               {c.name}
               <small className="muted">{productCount(items.filter(it => it.category_id === c.id).length)}</small>
             </div>
-            <span className={c.kind ? 'muted' : 'kind-missing'}>{c.kind || 'Bereich fehlt'}</span>
+            <span className={c.kind ? 'muted' : 'kind-missing'}>{c.kind || 'Noch nicht gewählt'}</span>
             <button className="btn btn-ghost btn-sm" onClick={() => setEditing(c)} aria-label={`${c.name} bearbeiten`}>Bearbeiten</button>
           </li>
         ))}
@@ -521,7 +577,7 @@ function CategoryDialog({ category, categories, count, onClose, onSaved }) {
     const newName = name.trim()
     if (!newName) return setError('Bitte einen Namen eingeben.')
     if (categories.some(c => c.id !== category.id && c.name.toLowerCase() === newName.toLowerCase())) return setError(`Die Kategorie „${newName}“ gibt es schon.`)
-    if (!kind) return setError('Bitte antippen, wozu die Kategorie zählt.')
+    if (!kind) return setError('Bitte „Speisen“ oder „Getränke“ antippen.')
     run(() => send('api/admin/categories' + (isNew ? '' : '/' + category.id), isNew ? 'POST' : 'PUT', { name: newName, kind }))
   }
 
@@ -537,16 +593,9 @@ function CategoryDialog({ category, categories, count, onClose, onSaved }) {
         <form className="stack-form" onSubmit={save} noValidate>
           <label htmlFor="category-name">Name</label>
           <input id="category-name" placeholder="z. B. Spirituosen" autoComplete="off" value={name} onChange={e => { setName(e.target.value); setError('') }} autoFocus={isNew} />
-          <fieldset className="check-group">
-            <legend>Zählt in der Abrechnung zu</legend>
-            {KINDS.map(([value, hint]) => (
-              <label key={value} className="check-row">
-                <input type="radio" name="category-kind" checked={kind === value} onChange={() => { setKind(value); setError('') }} />
-                <span>{value}{hint && <small className="muted"> ({hint})</small>}</span>
-              </label>
-            ))}
-          </fieldset>
-          <small className="muted">Danach teilen PDF-Bericht und Abrechnungszettel den Umsatz auf, auch für schon verkaufte Artikel.</small>
+          <div className="field-label">Speisen oder Getränke?</div>
+          <KindPicker label="Speisen oder Getränke?" value={kind} onChange={value => { setKind(value); setError('') }} />
+          <small className="muted">Danach richten sich die Abrechnung für die Steuer, auch für schon Verkauftes, und welcher Drucker den Bon bekommt.</small>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Moment…' : 'Speichern'}</button>
@@ -1335,7 +1384,7 @@ function ImportProductsModal({ onClose, onSuccess }) {
             Excel-Datei mit Spalten: <strong>Produktname, Kategorie, Preis, Optionen, Bereich</strong>
           </div>
           <div className="muted" style={{fontSize: 11}}>
-            Verschiedene Preise stehen bei den Optionen, z. B. <strong>Käse, Lachs=4,50</strong>. Der Bereich gilt für die Kategorie in der Abrechnung: <strong>Speisen, Getränke oder Sonstiges</strong>. Ohne Angabe bleibt er, wie er ist. Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
+            Verschiedene Preise stehen bei den Optionen, z. B. <strong>Käse, Lachs=4,50</strong>. Der Bereich sagt, was die Kategorie ist: <strong>Speisen oder Getränke</strong>. Ohne Angabe bleibt er, wie er ist. Bestehende Produkte mit gleichem Namen + Kategorie werden aktualisiert. Neue Produkte stehen zuerst in allen Angebotslisten.
           </div>
         </div>
         

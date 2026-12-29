@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import logo from './bildmarke.png'
-import Admin from './Admin'
+import Admin, { CategoryKindsSetup } from './Admin'
 import { LegalLinks, PrivacyPage } from './Legal'
 import { cartLine, pickTextColor, priceLabel, splitNotes, staffFetch } from './shared'
 
@@ -268,6 +268,7 @@ function StaffApp() {
   const [adminAuthenticated, setAdminAuthenticated] = useState(false)
   const [staffAuthenticated, setStaffAuthenticated] = useState(null) // null = wird geprüft
   const [pinSet, setPinSet] = useState(true)
+  const [adminVersion, setAdminVersion] = useState(0) // lädt den Admin-Bereich neu
 
   useEffect(() => {
     // Load waiter from localStorage
@@ -496,7 +497,7 @@ function StaffApp() {
         {view === 'kitchen' && <Kitchen />}
         {view === 'service' && <Service />}
         {view === 'admin' && (adminAuthenticated
-          ? <Admin onRefreshMenu={loadMenu} onLogout={logout} />
+          ? <Admin key={adminVersion} onRefreshMenu={loadMenu} onLogout={logout} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}
         <LegalLinks />
       </main>
@@ -504,6 +505,8 @@ function StaffApp() {
       {showWaiterModal && (
         <WaiterLoginModal onWaiterSet={handleWaiterSet} />
       )}
+
+      {adminAuthenticated && !showWaiterModal && <CategoryKindsSetup onSaved={() => setAdminVersion(v => v + 1)} />}
 
       {editingItem && (
         <EditNotesModal
@@ -593,7 +596,7 @@ function Kitchen() {
     let cancelled = false
     async function tick() {
       try {
-        const os = await (await staffFetch('api/orders?status=open')).json()
+        const os = await (await staffFetch('api/orders?status=open&view=kitchen')).json()
         if (cancelled) return
         setOrders(os)
       } catch {}
