@@ -145,6 +145,32 @@ async function main() {
   const count2 = await itemCount();
   check('import is idempotent (no duplicates on re-import)', imp2.status === 200 && count1 === count2, `count1=${count1} count2=${count2}`);
 
+  // --- Sortierung der Tische ---
+  const saveSettings = (body) => fetch(base + '/api/admin/settings', { method: 'POST', headers: auth, body: JSON.stringify(body) });
+  const readSettings = async () => (await fetch(base + '/api/admin/settings')).json();
+  const settingsBefore = await readSettings();
+  const testTables = ['9010', '9002', '9002a', 'Smoke 10', 'Smoke 2'];
+  const testTableIds = [];
+  for (const number of testTables) {
+    r = await fetch(base + '/api/admin/tables', { method: 'POST', headers: auth, body: JSON.stringify({ number }) });
+    testTableIds.push((await r.json()).id);
+  }
+  for (const [position, expected] of [
+    ['before', 'Smoke 2,Smoke 10,9002,9002a,9010'],
+    ['after', '9002,9002a,9010,Smoke 2,Smoke 10']
+  ]) {
+    await saveSettings({ tableNamesPosition: position });
+    for (const url of ['/api/tables', '/api/admin/tables']) {
+      const order = (await (await fetch(base + url)).json()).map(t => t.number).filter(n => testTables.includes(n)).join();
+      check(`${url} sorts names ${position} numbers`, order === expected, order);
+    }
+  }
+  check('invalid table sort rejected (400)', (await saveSettings({ tableNamesPosition: 'x' })).status === 400);
+  const settingsAfter = await readSettings();
+  check('table sort leaves guest setting alone', settingsAfter.tableNamesPosition === 'after' && settingsAfter.guestOrderingEnabled === settingsBefore.guestOrderingEnabled);
+  await saveSettings({ tableNamesPosition: settingsBefore.tableNamesPosition });
+  for (const id of testTableIds) await fetch(base + `/api/admin/tables/${id}`, { method: 'DELETE' });
+
   // --- Guest order flow ---
   await fetch(base + '/api/admin/settings', { method: 'POST', headers: auth, body: JSON.stringify({ guestOrderingEnabled: true }) });
   const adminSettings = await (await fetch(base + '/api/admin/settings', { headers: { Cookie: cookie } })).json();

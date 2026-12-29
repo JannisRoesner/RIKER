@@ -38,6 +38,16 @@ function writePrintFile(filename, text) {
   }
 }
 
+// Nummern aufsteigend (2 vor 10, 12a nach 12). Tische ohne führende Ziffer, z. B.
+// „Theke“, stehen je nach Einstellung geschlossen davor oder dahinter.
+const tableCollator = new Intl.Collator('de', { numeric: true });
+
+function sortTables(rows, namesPosition) {
+  const isName = t => !/^\s*\d/.test(t.number);
+  const nameFirst = namesPosition === 'after' ? 1 : -1;
+  return rows.sort((a, b) => (isName(a) - isName(b)) * nameFirst || tableCollator.compare(a.number, b.number));
+}
+
 const PRICE_LIST_FONT = 'Calibri';
 
 function generatedStamp(d = new Date()) {
@@ -619,11 +629,18 @@ async function start() {
     res.json(rows);
   });
 
+  async function tableNamesPosition() {
+    return await security.getSetting(db, 'table_names_position') === 'after' ? 'after' : 'before';
+  }
+
+  async function listTables() {
+    return sortTables(await db.all('SELECT * FROM tables'), await tableNamesPosition());
+  }
+
   // Table selection (Bestellen + Bezahlen)
   app.get('/api/tables', requireStaff, async (req, res) => {
     try {
-      const rows = await db.all('SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC, number ASC');
-      res.json(rows);
+      res.json(await listTables());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -734,8 +751,7 @@ async function start() {
 
   app.get('/api/admin/tables', async (req, res) => {
     try {
-      const rows = await db.all('SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC, number ASC');
-      res.json(rows);
+      res.json(await listTables());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -1205,10 +1221,16 @@ async function start() {
   });
 
   // Admin: read/update app settings (feature flags)
+  async function adminSettings() {
+    return {
+      guestOrderingEnabled: await security.getSetting(db, 'guest_ordering_enabled') === '1',
+      tableNamesPosition: await tableNamesPosition()
+    };
+  }
+
   app.get('/api/admin/settings', async (req, res) => {
     try {
-      const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
-      res.json({ guestOrderingEnabled: row ? row.value === '1' : false });
+      res.json(await adminSettings());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }
@@ -1216,15 +1238,18 @@ async function start() {
 
   app.post('/api/admin/settings', async (req, res) => {
     try {
-      const { guestOrderingEnabled } = req.body || {};
+      const { guestOrderingEnabled, tableNamesPosition: namesPosition } = req.body || {};
+      if (namesPosition !== undefined && namesPosition !== 'before' && namesPosition !== 'after') {
+        return res.status(400).json({ error: 'tableNamesPosition muss before oder after sein' });
+      }
       if (typeof guestOrderingEnabled === 'boolean') {
         await db.run(
           'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
           ['guest_ordering_enabled', guestOrderingEnabled ? '1' : '0']
         );
       }
-      const row = await db.get('SELECT value FROM app_settings WHERE key = ?', 'guest_ordering_enabled');
-      res.json({ guestOrderingEnabled: row ? row.value === '1' : false });
+      if (namesPosition) await security.setSetting(db, 'table_names_position', namesPosition);
+      res.json(await adminSettings());
     } catch (err) {
       res.status(500).json({ error: 'db error' });
     }

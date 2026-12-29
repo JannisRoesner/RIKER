@@ -367,8 +367,11 @@ function TablesSection() {
   const [tables, setTables] = useState(null)
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
+  const [namesPosition, setNamesPosition] = useState('') // '' = noch nicht geladen
 
-  useEffect(() => { run(() => {}) }, [])
+  useEffect(() => {
+    run(async () => setNamesPosition((await send('api/admin/settings', 'GET')).tableNamesPosition))
+  }, [])
 
   async function run(action) {
     setError('')
@@ -392,6 +395,10 @@ function TablesSection() {
     if (await run(() => send('api/admin/tables', 'POST', range ? { range: `${range[1]}-${range[2]}` } : { number: value }))) setInput('')
   }
 
+  function changeNamesPosition(next) {
+    run(async () => setNamesPosition((await send('api/admin/settings', 'POST', { tableNamesPosition: next })).tableNamesPosition))
+  }
+
   function remove(t) {
     if (confirm(`Tisch ${t.number} löschen?`)) run(() => send('api/admin/tables/' + t.id, 'DELETE'))
   }
@@ -403,6 +410,14 @@ function TablesSection() {
         <input placeholder="Tischnummer oder Bereich, z. B. 1-30" aria-label="Tischnummer oder Bereich" value={input} onChange={e => setInput(e.target.value)} />
         <button type="submit" className="btn btn-primary" disabled={!input.trim()}>Hinzufügen</button>
       </form>
+      <label className="table-sort">
+        <span>Tische mit Namen, z. B. Theke</span>
+        <select value={namesPosition} disabled={!namesPosition} onChange={e => changeNamesPosition(e.target.value)}>
+          {!namesPosition && <option value="">Wird geladen…</option>}
+          <option value="before">vor den Nummern</option>
+          <option value="after">nach den Nummern</option>
+        </select>
+      </label>
       {error && <p className="form-error" role="alert">{error}</p>}
       {tables?.length === 0 && <p className="muted">Noch keine Tische.</p>}
       <div className="table-chips">

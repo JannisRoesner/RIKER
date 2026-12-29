@@ -336,6 +336,8 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .color-row { display:flex; align-items:center; gap:10px }
 .color-preview { flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 
+.table-sort { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:14px }
+.table-sort select { width:auto }
 .table-chips { display:grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap:8px }
 .table-chip-admin { display:flex; align-items:center; justify-content:space-between; padding-left:14px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08) }
 .table-chip-admin button { width:42px; height:42px; border:none; background:transparent; color:var(--muted); cursor:pointer }
