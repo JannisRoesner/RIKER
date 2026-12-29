@@ -39,6 +39,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Tische: Einzeln oder als Bereich anlegen (z. B. „1-30"). Tische mit Namen (z. B. „Theke“) stehen wahlweise vor oder nach den Nummern
 - Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Selbstbestellungen von Gästen sind nur bei „Alle Bestellungen“ dabei
 - Pflichtauswahl (Admin → Produkte): Ist der Schalter an, lässt sich ein Artikel mit Optionen erst speichern, wenn eine gewählt ist. Gilt für Kasse und Selbstbestellung, auch serverseitig. Notizen bleiben freiwillig. Standard: aus
+- Angebotslisten (Admin → Produkte): z. B. „Prunksitzung“ und „Kinderfasching“ einmal zusammenstellen und per Knopf umschalten. Die aktive Liste bestimmt, was Kasse und Selbstbestellung anbieten. „Alle Produkte“ ist Standard. Neue Produkte stehen in jeder Liste, bis sie abgewählt werden. Bestellungen, Bezahlen, Berichte und SPOCK2 bleiben unberührt
 - Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
 - Selbstbestellung durch Gäste (experimentell) per Schalter aktivieren/deaktivieren
@@ -168,9 +169,10 @@ Hinweis: Im Container liefert Express das gebaute Frontend aus `server/public` a
 ### API‑Endpunkte (Auswahl)
 
 #### Menü & Bestellungen
-- GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel)
+- GET `/api/menu` — Kategorien mit Items (inkl. `noteOptions` und `color` pro Artikel), nur Produkte der aktiven Angebotsliste
 - POST `/api/orders` — `{ tableNumber, waiter, items:[{id, qty, notes}] }`, Antwort `{ id, total, paid }` (`paid`: automatisch als bezahlt markiert)
   - `qty` ganzzahlig, höchstens 100 Positionen und 999 Stück pro Bestellung (Gäste: 50 Stück), Tisch und Artikel müssen existieren, sonst 400 mit `{ error }`
+  - Artikel, die nicht in der aktiven Angebotsliste stehen, ergeben 400
   - Bei eingeschalteter Pflichtauswahl muss `notes` bei Artikeln mit Optionen mindestens eine davon enthalten (mit Komma getrennt), sonst 400
   - Selbstbestellung: zusätzlich `{ guest: true, customerName }` — nur erlaubt, wenn Selbstbestellung aktiviert ist; Bon weist „GAST <Name>" aus
 - GET `/api/orders?status=open|paid|complete` — Bestellungen filtern nach Status
@@ -213,7 +215,10 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 
 #### Admin Stammdaten
 - GET/POST/PUT/DELETE `/api/admin/categories` — Kategorien verwalten
-- GET/POST/PUT/DELETE `/api/admin/items` — Produkte verwalten (inkl. `note_options`)
+- GET/POST/PUT/DELETE `/api/admin/items` — Produkte verwalten (inkl. `note_options`, optional `hiddenInLists: [listId]`)
+- GET/POST/PUT/DELETE `/api/admin/offer-lists` — Angebotslisten verwalten, Antwort immer `{ activeId, lists: [{ id, name, hiddenItemIds }] }`
+  - PUT `/api/admin/offer-lists/:id` mit `{ name }` und/oder `{ hiddenItemIds }`
+  - POST `/api/admin/offer-lists/active` — `{ id }` schaltet um, `null` heißt alle Produkte
 - GET/POST/PUT/DELETE `/api/admin/tables` — Tische verwalten
   - POST mit `range: "1-30"` legt mehrere Tische auf einmal an
   - PUT `/api/admin/tables/:id` mit `{ number }` und/oder `{ autoPaid: boolean }`
@@ -221,7 +226,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 #### Admin Export/Import
 - GET `/api/admin/export-products?mode=template|current` — Excel als Vorlage oder mit aktuellen Produkten herunterladen
 - GET `/api/admin/export-template` — Legacy-Endpunkt für Vorlagen-Download
-- GET `/api/admin/export-pricelist` — Preisliste „Speisen und Getränke" als Word (.docx) mit Bildmarke als Hintergrund
+- GET `/api/admin/export-pricelist?list=<id>` — Preisliste „Speisen und Getränke" als Word (.docx) mit Bildmarke als Hintergrund, ohne `list` mit allen Produkten
 - GET `/api/admin/export-report` — Komplettbericht als PDF (Deckblatt, Inhaltsverzeichnis, Übersicht, Speisen/Getränke, Bestellungen, verkaufte Artikel, Produktkatalog)
 - POST `/api/admin/prepare-settlement` — Abrechnungszettel erzeugen (`settlement_slips`, Status `open`) und zusätzlich nach `prints/order-abrechnung-<ts>.txt` schreiben
 - POST `/api/admin/import-products` — Excel hochladen (multipart/form-data, field: `file`)
@@ -250,6 +255,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2026‑12: Tische mit Namen wahlweise vor oder nach den Nummern einsortieren; Bestellungen einzelner Tische oder alle automatisch als bezahlt markieren
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
 - 2026‑12: Artikelfarben pro Gerät im Menü abschaltbar
+- 2026‑12: Angebotslisten für verschiedene Veranstaltungen, im Admin-Bereich umschaltbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 
 

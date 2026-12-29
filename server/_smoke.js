@@ -286,6 +286,50 @@ async function main() {
     }
     await fetch(base + `/api/admin/items/${optItem}`, { method: 'DELETE' });
 
+    // --- Angebotslisten ---
+    const offerApi = async (path, method = 'GET', body) => {
+      const res = await fetch(base + '/api/admin/offer-lists' + path, { method, headers: json, body: body && JSON.stringify(body) });
+      return { status: res.status, ...await res.json() };
+    };
+    const menuIds = async () => (await (await anon(base + '/api/menu')).json()).flatMap(c => c.items.map(i => i.id));
+    const offersBefore = await offerApi('');
+    await offerApi('/active', 'POST', { id: null });
+    const fullMenu = await menuIds();
+    check('PIN does not grant offer lists (401)', (await anon(base + '/api/admin/offer-lists/active', { method: 'POST', headers: { ...json, ...pinCookie }, body: '{"id":null}' })).status === 401);
+    const smokeList = (await offerApi('', 'POST', { name: 'Smoke Liste' })).lists.find(l => l.name === 'Smoke Liste').id;
+    check('new list contains every product', (await offerApi('/active', 'POST', { id: smokeList })).activeId === smokeList && (await menuIds()).length === fullMenu.length);
+    check('duplicate list name rejected (400)', (await offerApi('', 'POST', { name: 'smoke liste' })).status === 400);
+    check('empty list name rejected (400)', (await offerApi('', 'POST', { name: ' ' })).status === 400);
+    check('invalid selection rejected (400)', (await offerApi(`/${smokeList}`, 'PUT', { hiddenItemIds: ['x'] })).status === 400);
+    const hiddenId = fullMenu[0];
+    r = await postOrder({ tableNumber: firstTable.number, items: [{ id: hiddenId, qty: 1 }] });
+    const earlierOrder = (await r.json()).id;
+    await offerApi(`/${smokeList}`, 'PUT', { hiddenItemIds: [hiddenId, 99999999] });
+    check('hidden product leaves the menu', !(await menuIds()).includes(hiddenId) && (await menuIds()).length === fullMenu.length - 1);
+    check('order with hidden product rejected (400)', (await postOrder({ tableNumber: firstTable.number, items: [{ id: hiddenId, qty: 1 }] })).status === 400);
+    const stillOpen = (await (await fetch(base + '/api/orders?status=open')).json()).find(o => o.id === earlierOrder);
+    check('earlier order keeps hidden product (SPOCK2 feed)', stillOpen?.items[0]?.item_id === hiddenId && !!stillOpen.items[0].name);
+    check('hidden product can still be paid', (await fetch(base + `/api/orders/${earlierOrder}/pay-items`, { method: 'POST', headers: json, body: JSON.stringify({ itemIds: [stillOpen.items[0].id] }) })).status === 200);
+    r = await fetch(base + '/api/admin/items', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'Smoke Neu', price: 1, available: 1, category_id: menu[0].id }) });
+    const offerItem = (await r.json()).id;
+    check('new product appears in active list', (await menuIds()).includes(offerItem));
+    const putItem = (body) => fetch(base + `/api/admin/items/${offerItem}`, { method: 'PUT', headers: auth, body: JSON.stringify({ name: 'Smoke Neu', price: 1, available: 1, category_id: menu[0].id, ...body }) });
+    await putItem({ hiddenInLists: [smokeList] });
+    await putItem({});
+    check('product keeps its lists when not sent', !(await menuIds()).includes(offerItem));
+    await fetch(base + `/api/admin/items/${offerItem}`, { method: 'DELETE' });
+    check('deleted product leaves the list', !(await offerApi('')).lists.find(l => l.id === smokeList).hiddenItemIds.includes(offerItem));
+    r = await fetch(base + `/api/admin/export-pricelist?list=${smokeList}`);
+    check('pricelist for one list', r.status === 200);
+    check('active list cannot be deleted (400)', (await offerApi(`/${smokeList}`, 'DELETE')).status === 400);
+    await offerApi('/active', 'POST', { id: null });
+    check('switching back offers everything', (await menuIds()).length === fullMenu.length);
+    check('list deleted', !(await offerApi(`/${smokeList}`, 'DELETE')).lists.some(l => l.id === smokeList));
+    check('unknown list cannot be activated (400)', (await offerApi('/active', 'POST', { id: smokeList })).status === 400);
+    await offerApi('/active', 'POST', { id: offersBefore.activeId });
+    await db.run('DELETE FROM order_items WHERE order_id = ?', earlierOrder);
+    await db.run('DELETE FROM orders WHERE id = ?', earlierOrder);
+
     // --- Station print ack / per-station complete (SPOCK2 multi-station) ---
     const sid = createdOrderId;
     const feed = async (st) => (await (await fetch(base + `/api/orders?station=${st}&unprinted=1&after_id=${sid - 1}`)).json()).map(o => o.id);

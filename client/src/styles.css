@@ -496,6 +496,21 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .color-pick { display:inline-flex; align-items:center; justify-content:center; width:36px; height:34px; padding:0; border:1px solid rgba(255,255,255,0.12); border-radius:8px; overflow:hidden; cursor:pointer; background:#0b1220 }
 .color-pick input[type="color"] { width:48px; height:48px; border:none; padding:0; background:transparent; cursor:pointer }
 
+/* ---- Angebotslisten ---- */
+@media (max-width: 560px) { .product-tabs { display:grid; grid-template-columns:1fr 1fr } }
+.offer-intro { margin-top:0; font-size:14px }
+ul.offer-lists { margin:0 0 22px }
+.offer-lists li.active { box-shadow: inset 3px 0 0 var(--success); padding-left:12px }
+.offer-active { color:#6ee7b7; font-weight:600; font-size:14px; white-space:nowrap }
+.product-name .not-offered { color:var(--warning) }
+.check-group { position:relative; border:none; margin:8px 0 0; padding:0; min-width:0 }
+.check-group legend { padding:6px 0; color:var(--muted) }
+.check-group > .btn { position:absolute; top:-34px; right:0 }
+.check-row { display:flex; align-items:center; gap:10px; margin:0 !important; padding:9px 4px; color:var(--text); cursor:pointer; overflow-wrap:anywhere }
+.check-row input { width:20px; height:20px; flex-shrink:0; margin:0; accent-color:var(--success) }
+.offer-dialog .stack-form p { margin:4px 0 }
+.offer-items { max-height:48vh; overflow-y:auto; padding-right:6px }
+
 /* ---- Toggle switch ---- */
 .badge.experimental { background: rgba(245,158,11,0.2); color: var(--warning); margin-left: 8px; font-size: 11px; padding:2px 8px; border-radius:999px; font-weight:700 }
 .switch-row { display:flex; align-items:center; gap:10px; cursor:pointer; font-weight:600 }

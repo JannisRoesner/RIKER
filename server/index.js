@@ -17,6 +17,7 @@ const { buildCompleteReport } = require('./reportPdf');
 const { buildSettlementSlip } = require('./settlementSlip');
 const security = require('./security');
 const { getLegal, saveLegal } = require('./legal');
+const offerLists = require('./offerLists');
 const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems, splitOptions } = require('./orderInput');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
@@ -279,6 +280,8 @@ async function start() {
     console.warn('Guest setting init failed:', err.message || err);
   }
 
+  await offerLists.initOfferLists(db);
+
   await security.initAdminPassword(db, process.env.ADMIN_PASSWORD);
   const sessionStore = new security.SqliteSessionStore(db);
   const pinIpLimiter = security.createAttemptLimiter();
@@ -432,9 +435,11 @@ async function start() {
   });
 
   app.get('/api/menu', async (req, res) => {
+    const list = await offerLists.activeOfferList(db);
     const items = await db.all(`SELECT i.id, i.name, i.price, i.available, i.note_options, i.color, c.id as category_id, c.name as category
       FROM items i JOIN categories c ON i.category_id = c.id
-      ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`);
+      WHERE ${offerLists.OFFERED_SQL}
+      ORDER BY c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC`, list ? list.id : null);
     // group by category
     const cats = {};
     items.forEach(it => {
@@ -484,11 +489,15 @@ async function start() {
 
         const optionRequired = await security.getSetting(tx, 'option_required') === '1';
 
+        const offerList = await offerLists.activeOfferList(tx);
+
         // calculate total from items referencing menu price
         let sum = 0;
         for (const it of items) {
-          const row = await tx.get('SELECT name, price, note_options FROM items WHERE id = ?', it.id);
+          const row = await tx.get(`SELECT name, price, note_options, ${offerLists.OFFERED_SQL} AS offered FROM items i WHERE id = ?`, [offerList ? offerList.id : null, it.id]);
           if (!row) throw new InputError('Ein Artikel ist nicht mehr verfügbar. Bitte die Seite neu laden.');
+          // Kasse oder Gast hatte die Karte noch von vor dem Umschalten offen
+          if (!row.offered) throw new InputError(`„${row.name}“ wird gerade nicht angeboten. Bitte aus der Bestellung entfernen.`);
           const options = optionRequired ? splitOptions(row.note_options) : [];
           if (options.length && !splitOptions(it.notes).some(n => options.includes(n))) {
             throw new InputError(`Bitte bei „${row.name}“ eine Option auswählen: ${options.join(', ')}`);
@@ -737,6 +746,31 @@ async function start() {
     res.json({ ok: true });
   });
 
+  // Schickt das Ergebnis von fn, Eingabefehler als 400
+  async function answer(res, fn) {
+    try {
+      res.json(await fn());
+    } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
+      console.error(err);
+      res.status(500).json({ error: 'db error' });
+    }
+  }
+
+  // Angebotslisten. Jede Änderung antwortet mit dem neuen Stand aller Listen.
+  function changeOfferLists(res, change) {
+    return answer(res, () => withTransaction(async (tx) => {
+      await change(tx);
+      return offerLists.readOfferLists(tx);
+    }));
+  }
+
+  app.get('/api/admin/offer-lists', (req, res) => answer(res, () => offerLists.readOfferLists(db)));
+  app.post('/api/admin/offer-lists', (req, res) => changeOfferLists(res, tx => offerLists.createOfferList(tx, req.body || {})));
+  app.post('/api/admin/offer-lists/active', (req, res) => changeOfferLists(res, tx => offerLists.activateOfferList(tx, (req.body || {}).id)));
+  app.put('/api/admin/offer-lists/:id', (req, res) => changeOfferLists(res, tx => offerLists.updateOfferList(tx, req.params.id, req.body || {})));
+  app.delete('/api/admin/offer-lists/:id', (req, res) => changeOfferLists(res, tx => offerLists.deleteOfferList(tx, req.params.id)));
+
   app.get('/api/admin/items', async (req, res) => {
     const rows = await db.all(`
       SELECT i.*, c.name as category
@@ -747,16 +781,22 @@ async function start() {
   });
 
   app.post('/api/admin/items', async (req, res) => {
-    const { category_id, name, price, available, note_options, color } = req.body;
+    const { category_id, name, price, available, note_options, color, hiddenInLists } = req.body;
     if (!name) return res.status(400).json({ error: 'name required' });
-    const result = await db.run('INSERT INTO items (category_id, name, price, available, note_options, color) VALUES (?,?,?,?,?,?)', [category_id||null, name, price||0, available?1:0, note_options||null, color||null]);
-    res.json({ id: result.lastID });
+    await answer(res, () => withTransaction(async (tx) => {
+      const result = await tx.run('INSERT INTO items (category_id, name, price, available, note_options, color) VALUES (?,?,?,?,?,?)', [category_id||null, name, price||0, available?1:0, note_options||null, color||null]);
+      await offerLists.setItemHidden(tx, result.lastID, hiddenInLists);
+      return { id: result.lastID };
+    }));
   });
 
   app.put('/api/admin/items/:id', async (req, res) => {
-    const id = req.params.id; const { category_id, name, price, available, note_options, color } = req.body;
-    await db.run('UPDATE items SET category_id = ?, name = ?, price = ?, available = ?, note_options = ?, color = ? WHERE id = ?', [category_id||null, name, price||0, available?1:0, note_options||null, color||null, id]);
-    res.json({ ok: true });
+    const id = req.params.id; const { category_id, name, price, available, note_options, color, hiddenInLists } = req.body;
+    await answer(res, () => withTransaction(async (tx) => {
+      await tx.run('UPDATE items SET category_id = ?, name = ?, price = ?, available = ?, note_options = ?, color = ? WHERE id = ?', [category_id||null, name, price||0, available?1:0, note_options||null, color||null, id]);
+      await offerLists.setItemHidden(tx, id, hiddenInLists);
+      return { ok: true };
+    }));
   });
 
   app.delete('/api/admin/items/:id', async (req, res) => {
@@ -1551,12 +1591,14 @@ async function start() {
   // Admin: Export price list as Word (.docx) — title "Speisen und Getränke" with Bildmarke watermark
   app.get('/api/admin/export-pricelist', async (req, res) => {
     try {
+      // Ohne ?list= stehen alle Produkte darauf, auch wenn eine Liste aktiv ist
+      const list = req.query.list ? await offerLists.requireList(db, req.query.list) : null;
       const items = await db.all(`
         SELECT i.name, i.price, c.name as category
         FROM items i LEFT JOIN categories c ON i.category_id = c.id
-        WHERE COALESCE(i.available, 1) = 1
+        WHERE COALESCE(i.available, 1) = 1 AND ${offerLists.OFFERED_SQL}
         ORDER BY (c.name IS NULL) ASC, c.name COLLATE NOCASE ASC, i.name COLLATE NOCASE ASC
-      `);
+      `, list ? list.id : null);
 
       // Group items by category
       const groups = new Map();
@@ -1642,6 +1684,7 @@ async function start() {
       res.setHeader('Content-Disposition', 'attachment; filename=speisen-und-getraenke.docx');
       res.send(buffer);
     } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
       console.error('Pricelist export error:', err);
       res.status(500).json({ error: err.message || 'Export failed' });
     }
