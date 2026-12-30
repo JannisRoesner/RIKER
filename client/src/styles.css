@@ -533,17 +533,15 @@ ul.offer-lists { margin:0 0 22px }
 .switch input:checked + .slider::before { transform: translateX(20px) }
 .switch input:disabled + .slider { opacity:0.6 }
 .switch input:focus-visible + .slider { box-shadow: 0 0 0 3px var(--ring) }
-.nav-switch { padding: 0 10px; color:#ccc; font-weight:normal; font-size:13px; white-space:nowrap }
-@media (max-width: 768px) {
-  .nav-switch { padding:10px 12px; font-size:16px; color:#fff }
-  .nav-switch .switch { margin-left:auto }
-}
 /* Tablets: ohne Kürzung überdeckt die Kopfzeile den Namen der Bedienung oder läuft rechts hinaus */
 @media (min-width: 769px) and (max-width: 1200px) {
-  .nav-switch-text, .waiter-label { display:none }
+  .waiter-label { display:none }
   .tab { padding:8px 10px }
 }
-@media (min-width: 769px) and (max-width: 900px) { .waiter-name { max-width:110px; overflow:hidden; text-overflow:ellipsis } }
+@media (min-width: 769px) and (max-width: 900px) {
+  .nav-text { display:none }
+  .waiter-name { max-width:110px; overflow:hidden; text-overflow:ellipsis }
+}
 
 /* ---- Selected-table chip (order view) ---- */
 .table-chip {
