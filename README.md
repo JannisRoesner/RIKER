@@ -30,6 +30,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 ### Service (Bezahlen)
 - Alle offenen Positionen eines Tisches — zusammengeführt über alle Bestellungen
 - Teilzahlungen: beliebige Einheiten auswählen; serverseitiges korrektes Splitten bei Teilmengen
+- „Alles auswählen“, Summe und „Bezahlen“ stehen fest am unteren Bildschirmrand, auch bei langen Listen ohne Scrollen erreichbar
 
 ### Admin
 - Fünf Bereiche: Übersicht, Produkte, Tische, Abrechnung, Einstellungen
@@ -259,6 +260,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
 - 2026‑12: Artikelfarben pro Gerät im Menü abschaltbar
 - 2026‑12: Kategorien sind Speisen oder Getränke, für Abrechnung und Bon-Verteilung in SPOCK2; lange Optionslisten im PDF-Bericht überlappen nicht mehr
+- 2026‑12: „Alles auswählen“ beim Bezahlen, in einer Leiste am unteren Bildschirmrand
 - 2026‑12: Angebotslisten für verschiedene Veranstaltungen, im Admin-Bereich umschaltbar
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 

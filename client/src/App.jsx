@@ -674,6 +674,12 @@ function Service() {
     setSelected(s => { const c = new Set([...s]); if (c.has(id)) c.delete(id); else c.add(id); return c; })
   }
 
+  const allSelected = items.length > 0 && items.every(it => selected.has(it.id))
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(items.map(it => it.id)))
+  }
+
   const total = items.reduce((sum, it) => selected.has(it.id) ? sum + it.price : sum, 0)
 
   async function paySelected() {
@@ -722,7 +728,8 @@ function Service() {
         <ul className="pay-list">
           {items.map(it => (
             <li key={it.id} onClick={() => toggle(it.id)} style={{cursor:'pointer'}}>
-              <input type="checkbox" checked={selected.has(it.id)} onChange={(e) => { e.stopPropagation(); toggle(it.id) }} />
+              {/* Umschalten übernimmt der Klick auf die Zeile, ein eigener Handler würde doppelt umschalten */}
+              <input type="checkbox" checked={selected.has(it.id)} readOnly />
               <div className="pay-desc">
                 <div className="line">
                   <span className="badge">#{it.order_id}</span>
@@ -735,7 +742,8 @@ function Service() {
           ))}
         </ul>
         <div className="pay-actions">
-          <strong>Summe: {total.toFixed(2)}€</strong>
+          <button className="btn btn-secondary" onClick={toggleAll} disabled={items.length===0 || paying}>{allSelected ? 'Alles abwählen' : 'Alles auswählen'}</button>
+          <strong className="pay-total">Summe: {total.toFixed(2)}€</strong>
           <button className="btn btn-primary" onClick={paySelected} disabled={selected.size===0 || paying}>Bezahlen</button>
         </div>
       </div>

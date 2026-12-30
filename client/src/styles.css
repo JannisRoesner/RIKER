@@ -253,7 +253,15 @@ label { color: var(--muted) }
 .pay-desc .line { display:flex; align-items:center; gap:8px }
 .badge { display:inline-block; background: rgba(255,255,255,0.08); color: var(--muted); padding:2px 8px; border-radius: 999px; font-size: 12px }
 .pay-price { text-align:right; font-variant-numeric: tabular-nums }
-.pay-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:10px; margin-top:8px; border-top:1px solid rgba(255,255,255,0.06) }
+/* Bleibt am unteren Rand stehen, damit Auswählen und Bezahlen auch bei langen Listen ohne Scrollen erreichbar sind */
+.pay-actions { position:sticky; bottom:0; z-index:10; display:flex; align-items:center; gap:12px; margin:8px -14px -14px; padding:10px 14px calc(10px + env(safe-area-inset-bottom)); background:var(--surface); border-top:1px solid rgba(255,255,255,0.12); border-radius:0 0 14px 14px }
+.pay-total { margin-left:auto; font-variant-numeric:tabular-nums }
+.pay-actions .btn { white-space:nowrap }
+@media (max-width: 480px) {
+  .pay-actions { gap:8px }
+  .pay-actions .btn { padding-left:10px; padding-right:10px }
+  .pay-total { font-size:14px }
+}
 
 /* Table selector */
 .selector-bar { display:flex; gap:8px; align-items:center; margin-bottom:10px }
@@ -277,7 +285,7 @@ table.data-table tbody tr:hover { background: rgba(255,255,255,0.03) }
 .admin { display:grid; grid-template-columns: 210px minmax(0, 1fr); gap:14px; align-items:start }
 .admin-side { position:sticky; top:76px; display:flex; flex-direction:column; gap:10px }
 /* .page ist sonst der Scroll-Container, dann bleibt die Seitenleiste nicht stehen */
-.page:has(.admin) { overflow: visible }
+.page:has(.admin), .page:has(.pay-actions) { overflow: visible }
 .admin-title { font-size:1.3rem; font-weight:800; padding:4px 12px }
 .admin-nav { display:flex; flex-direction:column; gap:4px }
 .admin-nav button { display:flex; align-items:center; gap:12px; padding:12px; border:none; border-radius:10px; background:transparent; color:var(--muted); font:inherit; font-weight:600; text-align:left; cursor:pointer }
