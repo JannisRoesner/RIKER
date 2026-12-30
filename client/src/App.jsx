@@ -299,16 +299,8 @@ function StaffApp() {
             <button className={`tab ${view==='kitchen'?'active':''}`} onClick={() => changeView('kitchen')}>Küche</button>
             <button className={`tab ${view==='admin'?'active':''}`} onClick={() => changeView('admin')}>Admin</button>
             <button className={`tab ${view==='prefs'?'active':''}`} onClick={() => changeView('prefs')} title="Meine Ansicht" aria-label="Meine Ansicht">
-              <i className="fa-solid fa-sliders" aria-hidden="true" /> <span className="nav-switch-text">Meine Ansicht</span>
+              <i className="fa-solid fa-sliders" aria-hidden="true" /> <span className="nav-text">Meine Ansicht</span>
             </button>
-            <label className="switch-row nav-switch" title="Eigene Farben der Artikel auf diesem Gerät anzeigen">
-              <i className="fa-solid fa-palette" aria-hidden="true" />
-              <span className="nav-switch-text">Artikelfarben</span>
-              <span className="switch">
-                <input type="checkbox" aria-label="Artikelfarben" checked={profile.itemColors} onChange={e => updateProfile({ itemColors: e.target.checked })} />
-                <span className="slider" />
-              </span>
-            </label>
           </nav>
         </div>
       </header>
@@ -323,6 +315,7 @@ function StaffApp() {
                     menu={sortMenu(menu, profile.itemOrder)}
                     onAddItem={addItem}
                     showColors={profile.itemColors}
+                    buttonColors={profile.buttonColors}
                     isSplit={it => isSplit(profile, it)}
                     optionRequired={optionRequired}
                   />
@@ -337,7 +330,7 @@ function StaffApp() {
 
         {view === 'kitchen' && <Kitchen />}
         {view === 'service' && <Service />}
-        {view === 'prefs' && <Preferences menu={menu} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
+        {view === 'prefs' && <Preferences menu={menu} optionRequired={optionRequired} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
         {view === 'admin' && (adminAuthenticated
           ? <Admin key={adminVersion} onRefreshMenu={loadMenu} onLogout={logout} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}
@@ -352,7 +345,7 @@ function StaffApp() {
 
       {editing && <EditNotesModal item={editing} menu={menu} optionRequired={optionRequired} onCancel={cancelEdit} onSave={saveEdit} />}
 
-      {tourOpen && !showWaiterModal && <Tour menu={menu} profile={profile} onChange={updateProfile} onClose={closeTour} />}
+      {tourOpen && !showWaiterModal && <Tour menu={menu} optionRequired={optionRequired} profile={profile} onChange={updateProfile} onClose={closeTour} />}
     </div>
   )
 }

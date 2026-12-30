@@ -9,7 +9,8 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Kellnername optional erfassbar
 - Artikel nach Kategorien gruppiert, Menge und Notizen (Sonderwünsche)
 - Pro Artikel konfigurierbare Button-Farbe (im Admin) mit automatisch lesbarer Textfarbe
-- Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral. Die Selbstbestellung der Gäste ist immer neutral
+- Eigene Knopffarben unter „Meine Ansicht“: Bedienungen geben jedem Artikel auf ihrem Gerät eine eigene Farbe, bei einzelnen Knöpfen auch je Sorte (z. B. „Brötchen Käse“ gelb, „Brötchen Lachs“ rosa). Ohne eigene Wahl gilt die Farbe aus dem Admin-Bereich
+- Schalter „Farbige Knöpfe“ unter „Meine Ansicht“: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral. Die Selbstbestellung der Gäste ist immer neutral
 - „Meine Ansicht“ im Menü, je Bedienung und Gerät:
   - Reihenfolge der Artikel je Kategorie am Griff ziehen, nach Häufigkeit (Stückzahl in den letzten 300 Bestellungen) oder alphabetisch sortieren, oder die Standard-Reihenfolge übernehmen. Neue Artikel stehen am Ende ihrer Kategorie
   - Artikel mit Auswahl als Auswahlfenster, als einzelne Knöpfe („Brötchen Käse“, „Brötchen Lachs“) oder je Artikel entschieden
@@ -208,7 +209,7 @@ Der Status liegt in den Tabellen `order_stations` und `stations` und wird beim A
 #### Tisch-Service (Bezahlen)
 - GET `/api/tables` — verfügbare Tische, fertig sortiert
 - GET `/api/settings` — öffentliche Feature-Flags, z. B. `{ guestOrderingEnabled, optionRequired, tourRepeatDays }`
-- GET/PUT `/api/profile` — Name und Ansicht der Bedienung auf diesem Gerät (Cookie `riker_profile`), `null` ohne gespeicherte Angaben. PUT erwartet immer alle Felder: `{ waiter, itemColors, choiceMode: "dialog" | "single" | "custom", singleItems, itemOrder, tourSeenAt, savedAt }`
+- GET/PUT `/api/profile` — Name und Ansicht der Bedienung auf diesem Gerät (Cookie `riker_profile`), `null` ohne gespeicherte Angaben. PUT erwartet immer alle Felder: `{ waiter, itemColors, buttonColors: { "<itemId>" | "<itemId>:<Auswahl>": "#rrggbb" | "" }, choiceMode: "dialog" | "single" | "custom", singleItems, itemOrder, tourSeenAt, savedAt }`
 - GET `/api/item-popularity` — `[{ id, qty }]`, verkaufte Stück je Artikel in den letzten 300 Bestellungen
 - GET `/api/legal` — Impressum-Link und Angaben der Datenschutzseite, öffentlich: `{ imprintUrl, controller, hosting, retention }`
 - GET `/api/tables/:number/items` — offene Einheiten eines Tisches (qty expandiert)
@@ -266,11 +267,11 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - 2026‑12: Admin-Bereich neu aufgeteilt, mit Abmelden und einem Dialog zum Bearbeiten von Produkten
 - 2026‑12: Tische mit Namen wahlweise vor oder nach den Nummern einsortieren; Bestellungen einzelner Tische oder alle automatisch als bezahlt markieren
 - 2026‑12: Datenschutzseite unter `/datenschutz` und Impressum-Link, im Admin-Bereich eintragbar
-- 2026‑12: Artikelfarben pro Gerät im Menü abschaltbar
+- 2026‑12: Artikelfarben pro Gerät unter „Meine Ansicht“ abschaltbar
 - 2026‑12: Kategorien sind Speisen oder Getränke, für Abrechnung und Bon-Verteilung in SPOCK2; lange Optionslisten im PDF-Bericht überlappen nicht mehr
 - 2026‑12: „Alles auswählen“ beim Bezahlen, in einer Leiste am unteren Bildschirmrand
 - 2026‑12: Angebotslisten für verschiedene Veranstaltungen, im Admin-Bereich umschaltbar
-- 2026‑12: „Meine Ansicht“ für Bedienungen (Reihenfolge, einzelne Knöpfe je Auswahl) und interaktive Anleitung; Name und Ansicht liegen je Gerät auf dem Server
+- 2026‑12: „Meine Ansicht“ für Bedienungen (Reihenfolge, eigene Knopffarben, einzelne Knöpfe je Auswahl) und interaktive Anleitung; Name und Ansicht liegen je Gerät auf dem Server
 - 2026‑06: Admin-Dashboard mit Grafiken; pro-Artikel Button-Farben; direkte Tischauswahl; .docx-Preisliste „Speisen und Getränke" mit Bildmarke; experimentelle Gäste-Bestellung über `/<Tischnummer>`
 
 
