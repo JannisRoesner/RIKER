@@ -76,7 +76,7 @@ export function PrivacyPage() {
           <ul>
             <li><strong>connect.sid</strong> (Cookie): hält die Anmeldung von Bedienungen und Administratoren. Es entsteht erst beim Anmelden und gilt 90 Tage bei Anmeldung mit PIN und 7 Tage bei Anmeldung mit Admin-Passwort.</li>
             <li><strong>riker_profile</strong> (Cookie): eine zufällige Kennung, mit der RIKER den Namen und die Einstellungen der Bedienung auf diesem Gerät wiederfindet. Es entsteht erst nach dem Anmelden und gilt 400 Tage ab dem letzten Aufruf. Danach löscht RIKER auch die Angaben auf dem Server.</li>
-            <li><strong>riker-profile</strong> (lokaler Speicher): derselbe Name und dieselben Einstellungen, also Artikelfarben und eigene Knopffarben, Knöpfe für Artikel mit Auswahl, Reihenfolge der Artikel und wann die Anleitung zuletzt gezeigt wurde. Er bleibt auf dem Gerät, bis der Browser-Speicher gelöscht wird.</li>
+            <li><strong>riker-profile</strong> (lokaler Speicher): derselbe Name und dieselben Einstellungen, also Thekenmodus, Artikelfarben und eigene Knopffarben, Knöpfe für Artikel mit Auswahl, Reihenfolge der Artikel und wann die Anleitung zuletzt gezeigt wurde. Er bleibt auf dem Gerät, bis der Browser-Speicher gelöscht wird.</li>
           </ul>
           <p>Eine Einwilligung ist dafür nicht nötig (§ 25 Abs. 2 Nr. 2 TDDDG). RIKER verwendet kein Tracking, keine Werbung und keine Inhalte von fremden Servern.</p>
 

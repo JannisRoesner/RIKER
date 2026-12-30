@@ -151,7 +151,10 @@ function StaffApp() {
   const [pinSet, setPinSet] = useState(true)
   const [adminVersion, setAdminVersion] = useState(0) // lädt den Admin-Bereich neu
   const { profile, updateProfile, profileReady } = useProfile(!!staffAuthenticated)
-  const { waiter } = profile
+  const { waiter, fixedTable } = profile
+  const orderTable = fixedTable || table
+  // Im Admin-Bereich umbenannt oder gelöscht
+  const fixedTableMissing = !!fixedTable && tables.length > 0 && !tables.some(t => t.number === fixedTable)
   const optionRequired = !!settings?.optionRequired
   const showWaiterModal = renaming || (profileReady && !waiter)
   const tourChecked = useRef(false)
@@ -166,7 +169,7 @@ function StaffApp() {
 
   // Bei jedem Wechsel auf „Bestellen“ neu laden, damit Änderungen aus dem Admin-Bereich ankommen
   useEffect(() => {
-    if (!staffAuthenticated || view !== 'order') return
+    if (!staffAuthenticated || (view !== 'order' && view !== 'prefs')) return
     staffFetch('api/tables').then(r => r.ok ? r.json() : Promise.reject()).then(setTables).catch(() => {})
   }, [staffAuthenticated, view])
 
@@ -229,14 +232,24 @@ function StaffApp() {
     setView('order')
   }
 
-  function changeTable(newTable) {
-    if (newTable === table) return;
+  // Der Warenkorb gehört zum bisherigen Tisch und darf nicht am neuen landen
+  function confirmTableChange() {
     if (cart.length > 0) {
       const ok = confirm('Tisch wechseln? Der aktuelle Warenkorb wird geleert.')
-      if (!ok) return;
+      if (!ok) return false;
       clearCart()
     }
-    setTable(newTable)
+    return true
+  }
+
+  function changeTable(newTable) {
+    if (newTable !== table && confirmTableChange()) setTable(newTable)
+  }
+
+  function changeFixedTable(number) {
+    if (number === fixedTable || !confirmTableChange()) return
+    setTable('')
+    updateProfile({ fixedTable: number })
   }
 
   function changeView(v) {
@@ -245,7 +258,7 @@ function StaffApp() {
   }
 
   async function submitOrder() {
-    const body = { tableNumber: table, items: orderLines(cart), waiter }
+    const body = { tableNumber: orderTable, items: orderLines(cart), waiter }
     const res = await staffFetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) { loadMenu(); alert(data.error || 'Bestellung fehlgeschlagen'); return }
@@ -253,6 +266,8 @@ function StaffApp() {
     clearCart()
     // Nach dem Abschicken Tisch automatisch leeren
     setTable('')
+    // Im Thekenmodus wechselt der Tisch nie, das Menü soll trotzdem aktuell bleiben
+    if (fixedTable) loadMenu()
   }
 
   if (staffAuthenticated === null) return null
@@ -307,9 +322,23 @@ function StaffApp() {
       <main className="page container">
         {view === 'order' && (
           <div>
-            {table ? (
+            {fixedTableMissing ? (
+              <div className="panel">
+                <h2>„{fixedTable}“ gibt es nicht mehr</h2>
+                <p className="muted">Der Thekenmodus ist an, aber der Tisch wurde umbenannt oder gelöscht.</p>
+                <button className="btn btn-primary" onClick={() => changeView('prefs')}>Thekenmodus anpassen</button>
+              </div>
+            ) : orderTable ? (
               <div>
-                <TableHeaderChip value={table} onChange={changeTable} />
+                {fixedTable ? (
+                  <div className="table-chip">
+                    <div className="table-chip-info">
+                      <span className="muted">Thekenmodus</span>
+                      <strong className="table-chip-num">{fixedTable}</strong>
+                    </div>
+                    <span className="muted counter-note">Alle Bestellungen gehen hierhin</span>
+                  </div>
+                ) : <TableHeaderChip value={table} onChange={changeTable} />}
                 <div className="layout">
                   <MenuGrid
                     menu={sortMenu(menu, profile.itemOrder)}
@@ -319,7 +348,7 @@ function StaffApp() {
                     isSplit={it => isSplit(profile, it)}
                     optionRequired={optionRequired}
                   />
-                  <Cart items={cart} onRemove={removeItem} onEditNotes={editItem} onSubmit={submitOrder} table={table} />
+                  <Cart items={cart} onRemove={removeItem} onEditNotes={editItem} onSubmit={submitOrder} table={orderTable} />
                 </div>
               </div>
             ) : (
@@ -330,7 +359,7 @@ function StaffApp() {
 
         {view === 'kitchen' && <Kitchen />}
         {view === 'service' && <Service />}
-        {view === 'prefs' && <Preferences menu={menu} optionRequired={optionRequired} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
+        {view === 'prefs' && <Preferences tables={tables} onFixedTable={changeFixedTable} menu={menu} optionRequired={optionRequired} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
         {view === 'admin' && (adminAuthenticated
           ? <Admin key={adminVersion} onRefreshMenu={loadMenu} onLogout={logout} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}

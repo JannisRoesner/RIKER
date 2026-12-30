@@ -3,13 +3,17 @@ import { MenuGrid } from './OrderParts'
 import { buttonColor, hasChoices, pickTextColor, priceLabel, staffFetch } from './shared'
 import { isSplit, mergeOrder, sortMenu } from './profile'
 
-export default function Preferences({ menu, optionRequired, profile, onChange, onStartTour }) {
+export default function Preferences({ tables, onFixedTable, menu, optionRequired, profile, onChange, onStartTour }) {
   return (
     <div className="prefs">
       <div className="panel">
         <h2>Meine Ansicht</h2>
         <p className="muted prefs-intro">Gilt nur für dich auf diesem Gerät und bleibt gespeichert.</p>
         <button className="btn btn-secondary" onClick={onStartTour}>Anleitung starten</button>
+      </div>
+      <div className="panel">
+        <h3>Thekenmodus</h3>
+        <CounterPref tables={tables} value={profile.fixedTable} onChange={onFixedTable} />
       </div>
       <div className="panel">
         <h3>Artikel mit Auswahl</h3>
@@ -36,6 +40,31 @@ function Switch({ checked, onChange, children }) {
         <span className="slider" />
       </span>
     </label>
+  )
+}
+
+// Zur Wahl stehen nur Tische mit Namen, z. B. „Theke“ oder „Theke 2“
+function CounterPref({ tables, value, onChange }) {
+  const named = tables.map(t => t.number).filter(n => !/^\s*\d/.test(n))
+  const counter = named.find(n => /theke/i.test(n)) || named[0]
+
+  if (!value && !counter) return <p className="muted prefs-intro">Dafür muss es einen Tisch mit Namen geben, z. B. „Theke“. Anlegen lässt er sich unter Admin → Tische.</p>
+  return (
+    <div>
+      <Switch checked={!!value} onChange={on => onChange(on ? counter : '')}>
+        Dieses Gerät steht fest an der Theke
+        <small className="muted">Alle Bestellungen gehen an {value || counter}, andere Tische sind gesperrt.</small>
+      </Switch>
+      {value && (named.length > 1 || !named.includes(value)) && (
+        <label className="counter-select">
+          Bestellungen gehen an
+          <select value={value} onChange={e => onChange(e.target.value)}>
+            {!named.includes(value) && <option value={value}>{value} (gibt es nicht mehr)</option>}
+            {named.map(n => <option key={n}>{n}</option>)}
+          </select>
+        </label>
+      )}
+    </div>
   )
 }
 
