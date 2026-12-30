@@ -192,6 +192,17 @@ async function main() {
   await saveSettings({ tourRepeatDays: 14 });
   check('tour interval is public', (await (await anon(base + '/api/settings')).json()).tourRepeatDays === 14);
   await saveSettings({ tourRepeatDays: settingsBefore.tourRepeatDays });
+
+  // --- Standard-Reihenfolge der Artikel ---
+  const menuIds = async () => (await (await anon(base + '/api/menu')).json()).map(c => c.items.map(i => i.id));
+  await saveSettings({ itemOrder: [] });
+  const alphabetical = await menuIds();
+  const sortable = alphabetical.findIndex(ids => ids.length > 1);
+  const lastItem = alphabetical[sortable]?.at(-1);
+  await saveSettings({ itemOrder: [99999999, lastItem] });
+  check('default order moves an item first, rest stays', JSON.stringify(await menuIds()) === JSON.stringify(alphabetical.map((ids, i) => i === sortable ? [lastItem, ...ids.slice(0, -1)] : ids)));
+  check('invalid default order rejected (400)', (await saveSettings({ itemOrder: ['x'] })).status === 400);
+  await saveSettings({ itemOrder: settingsBefore.itemOrder });
   for (const id of testTableIds) await fetch(base + `/api/admin/tables/${id}`, { method: 'DELETE' });
 
   // --- Guest order flow ---

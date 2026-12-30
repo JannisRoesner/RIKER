@@ -11,7 +11,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Pro Artikel konfigurierbare Button-Farbe (im Admin) mit automatisch lesbarer Textfarbe
 - Schalter „Artikelfarben“ im Menü: Bedienungen können die eigenen Farben auf ihrem Gerät ausschalten, dann sind alle Artikel-Knöpfe neutral. Die Selbstbestellung der Gäste ist immer neutral
 - „Meine Ansicht“ im Menü, je Bedienung und Gerät:
-  - Reihenfolge der Artikel je Kategorie am Griff ziehen, nach Häufigkeit (Stückzahl in den letzten 300 Bestellungen) oder alphabetisch sortieren. Neue Artikel stehen am Ende ihrer Kategorie
+  - Reihenfolge der Artikel je Kategorie am Griff ziehen, nach Häufigkeit (Stückzahl in den letzten 300 Bestellungen) oder alphabetisch sortieren, oder die Standard-Reihenfolge übernehmen. Neue Artikel stehen am Ende ihrer Kategorie
   - Artikel mit Auswahl als Auswahlfenster, als einzelne Knöpfe („Brötchen Käse“, „Brötchen Lachs“) oder je Artikel entschieden
 - Interaktive Anleitung mit Übungsdaten beim ersten Aufruf, danach alle 30 Tage (Admin → Einstellungen, 0 = nie wieder) und jederzeit unter „Meine Ansicht“
 - Name und Ansicht liegen auf dem Server und bleiben auch, wenn der Browser seinen Speicher leert oder sich das Gerät abmeldet. Sie verfallen 400 Tage nach dem letzten Aufruf
@@ -47,6 +47,7 @@ Eine schlanke Web‑Kasse für Sitzungen: Bestellungen aufnehmen, Küche koordin
 - Automatisch bezahlt (Admin → Tische): neue Bestellungen einzelner Tische (z. B. „Theke“) oder alle Bestellungen gelten sofort als bezahlt. Küche und SPOCK2 bekommen sie trotzdem. Selbstbestellungen von Gästen sind nur bei „Alle Bestellungen“ dabei
 - Auswahl mit eigenen Preisen: Trägt man beim Produkt für einen Eintrag einen eigenen Preis ein, wählt man beim Bestellen genau einen. Einträge ohne eigenen Preis kosten den Produktpreis. Ohne eigene Preise sind auch mehrere möglich. Die Auswahl steht immer im Namen („Brötchen Lachs“, „Pommes Ketchup, Mayo“): im Warenkorb, auf Bon und SPOCK2, in Küche und Bezahlen. Nur frei eingetippte Notizen stehen darunter. Berichte zählen eine Auswahl nur mit eigenem Preis getrennt
 - Pflichtauswahl (Admin → Produkte): Ist der Schalter an, lässt sich ein Artikel mit Auswahl erst speichern, wenn eine gewählt ist. Gilt für Kasse und Selbstbestellung, auch serverseitig. Notizen bleiben freiwillig. Standard: aus
+- Reihenfolge (Admin → Produkte): Standard-Reihenfolge der Artikel für alle Bedienungen und die Selbstbestellung, ohne Eintrag alphabetisch. Eine eigene Reihenfolge unter „Meine Ansicht“ geht vor
 - Angebotslisten (Admin → Produkte): z. B. „Prunksitzung“ und „Kinderfasching“ einmal zusammenstellen und per Knopf umschalten. Die aktive Liste bestimmt, was Kasse und Selbstbestellung anbieten. „Alle Produkte“ ist Standard. Neue Produkte stehen in jeder Liste, bis sie abgewählt werden. Bestellungen, Bezahlen, Berichte und SPOCK2 bleiben unberührt
 - Produkte: Excel-Export/Import für schnelle Bulk-Bearbeitung. Eigene Preise stehen in der Spalte „Optionen“, z. B. `Käse, Lachs=4.50`. Die freiwillige Spalte „Bereich“ setzt den Bereich der Kategorie
 - Preisliste als Word-Dokument (.docx) „Speisen und Getränke" mit Bildmarke als Hintergrund herunterladen
@@ -248,7 +249,7 @@ Sitzungs-Cookie nach dem Login, auch für SPOCK2. Ohne Anmeldung antworten gesch
 - GET `/api/admin/reports/orders?date=YYYY-MM-DD` — Bestellungen für einen Tag
 - GET `/api/admin/reports/items?date=YYYY-MM-DD` — Verkaufte Artikel (gesamt + bezahlt)
 - GET `/api/admin/reports/timeseries?bucket=<min>` — Umsatzverlauf (Zeitreihe, kumuliert) für die Dashboard-Grafiken
-- GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean, tableNamesPosition: "before" | "after", autoPaidAll: boolean, optionRequired: boolean, tourRepeatDays: 0–365 }`
+- GET/POST `/api/admin/settings` — Feature-Flags lesen/setzen, z. B. `{ guestOrderingEnabled: boolean, tableNamesPosition: "before" | "after", autoPaidAll: boolean, optionRequired: boolean, tourRepeatDays: 0–365, itemOrder: [itemId] }`
 - POST `/api/admin/legal` — Angaben für Impressum und Datenschutz speichern (nur mitgeschickte Felder, Felder wie `/api/legal`)
 - POST `/api/admin/reset` — Kasse auf Null (löscht alle Bestellungen + Bons)
 

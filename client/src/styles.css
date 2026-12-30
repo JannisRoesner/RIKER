@@ -597,6 +597,7 @@ ul.offer-lists { margin:0 0 22px }
 /* ---- Meine Ansicht ---- */
 .prefs { display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; max-width:720px; margin:0 auto }
 .prefs-intro { margin-top:0 }
+.default-order { max-width:720px }
 .pref-switch { justify-content:space-between; min-height:44px }
 .pref-switch > span:first-child { min-width:0; overflow-wrap:anywhere }
 .pref-switch .switch { flex-shrink:0 }

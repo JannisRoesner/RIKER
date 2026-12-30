@@ -70,4 +70,4 @@ async function saveProfile(db, req, res) {
   return profile;
 }
 
-module.exports = { initStaffProfiles, readProfile, saveProfile };
+module.exports = { initStaffProfiles, parseIds, readProfile, saveProfile };

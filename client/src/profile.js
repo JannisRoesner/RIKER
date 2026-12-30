@@ -10,7 +10,7 @@ const DEFAULTS = {
   itemColors: true,
   choiceMode: 'dialog', // dialog | single | custom (dann zählt singleItems)
   singleItems: [],
-  itemOrder: [], // Artikel-IDs, leer = alphabetisch
+  itemOrder: [], // Artikel-IDs, leer = Standard aus dem Admin-Bereich
   tourSeenAt: 0,
   savedAt: 0
 }
@@ -85,7 +85,7 @@ export function isSplit(profile, item) {
   return profile.choiceMode === 'single' || (profile.choiceMode === 'custom' && profile.singleItems.includes(item.id))
 }
 
-// Artikel ohne festen Platz, z. B. neue, stehen alphabetisch am Ende ihrer Kategorie
+// Artikel ohne festen Platz, z. B. neue, stehen in der Standard-Reihenfolge am Ende ihrer Kategorie
 export function sortMenu(menu, itemOrder) {
   if (itemOrder.length === 0) return menu
   const place = new Map(itemOrder.map((id, i) => [id, i]))

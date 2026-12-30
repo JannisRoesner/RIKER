@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { LegalPanel } from './Legal'
+import { SortPref } from './Preferences'
 import { pickTextColor, priceLabel, staffFetch } from './shared'
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
@@ -128,7 +129,7 @@ function ProductsSection({ onRefreshMenu }) {
     return load()
   }
 
-  const tabs = [['items', 'Produkte'], ['categories', 'Kategorien'], ['offers', 'Angebotslisten'], ['files', 'Import und Export']]
+  const tabs = [['items', 'Produkte'], ['categories', 'Kategorien'], ['order', 'Reihenfolge'], ['offers', 'Angebotslisten'], ['files', 'Import und Export']]
 
   return (
     <div className="panel">
@@ -151,6 +152,7 @@ function ProductsSection({ onRefreshMenu }) {
       {items && tab === 'items' && <OptionRequiredSwitch />}
       {items && tab === 'items' && <ItemList items={items} categories={categories} offers={offers} onChanged={changed} />}
       {items && tab === 'categories' && <CategoryList items={items} categories={categories} onChanged={changed} />}
+      {items && tab === 'order' && <DefaultOrder items={items} />}
       {items && tab === 'offers' && <OfferLists items={items} offers={offers} onChanged={changed} />}
       {offers && tab === 'files' && <ProductFiles lists={offers.lists} onChanged={changed} />}
     </div>
@@ -202,6 +204,32 @@ function groupByCategory(items) {
     else groups.push({ id: it.category_id, name: it.category, items: [it] })
   }
   return groups
+}
+
+function DefaultOrder({ items }) {
+  const [itemOrder, setItemOrder] = useState(null) // null = noch nicht geladen
+  const [error, setError] = useState('')
+  const saving = useRef(Promise.resolve())
+
+  useEffect(() => {
+    send('api/admin/settings', 'GET').then(s => setItemOrder(s.itemOrder)).catch(() => setError('Reihenfolge konnte nicht geladen werden. Bitte die Seite neu laden.'))
+  }, [])
+
+  // Nacheinander speichern, damit bei schnellem Ziehen der letzte Stand gilt
+  function change({ itemOrder: next }) {
+    setItemOrder(next)
+    saving.current = saving.current
+      .then(() => send('api/admin/settings', 'POST', { itemOrder: next }))
+      .then(() => setError(''), () => setError('Reihenfolge konnte nicht gespeichert werden. Bitte erneut versuchen.'))
+  }
+
+  return (
+    <div className="default-order">
+      <p className="muted offer-intro">Gilt für alle Bedienungen und für die Selbstbestellung. Wer unter „Meine Ansicht“ selbst sortiert hat, behält seine Reihenfolge.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {itemOrder && <SortPref isDefault menu={groupByCategory(items.filter(it => it.category_id))} profile={{ itemOrder }} onChange={change} />}
+    </div>
+  )
 }
 
 function ItemList({ items, categories, offers, onChanged }) {

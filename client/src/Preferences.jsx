@@ -85,13 +85,20 @@ export function ChoicePref({ menu, profile, onChange }) {
   )
 }
 
-export function SortPref({ menu, profile, onChange }) {
+const byName = (a, b) => a.name.localeCompare(b.name, 'de')
+
+// isDefault: legt im Admin-Bereich die Standard-Reihenfolge für alle fest
+export function SortPref({ menu, profile, onChange, isDefault = false }) {
   const [message, setMessage] = useState(null) // { text, undo }
   const sorted = sortMenu(menu, profile.itemOrder)
 
   function apply(itemOrder, text) {
     setMessage({ text, undo: profile.itemOrder })
     onChange({ itemOrder })
+  }
+
+  function sortBy(compare, text) {
+    apply(mergeOrder(profile.itemOrder, menu.flatMap(c => [...c.items].sort(compare)).map(it => it.id)), text)
   }
 
   async function sortByPopularity() {
@@ -101,9 +108,7 @@ export function SortPref({ menu, profile, onChange }) {
       const sold = new Map((await res.json()).map(p => [p.id, p.qty]))
       if (sold.size === 0) { setMessage({ text: 'Es gibt noch keine Bestellungen, nach denen sortiert werden kann.' }); return }
       const qty = it => sold.get(it.id) || 0
-      // menu ist alphabetisch, bei gleicher Menge bleibt es dabei
-      const ids = menu.flatMap(c => [...c.items].sort((a, b) => qty(b) - qty(a))).map(it => it.id)
-      apply(mergeOrder(profile.itemOrder, ids), 'Nach Häufigkeit sortiert.')
+      sortBy((a, b) => qty(b) - qty(a) || byName(a, b), 'Nach Häufigkeit sortiert.')
     } catch {
       setMessage({ text: 'Das hat nicht geklappt. Bitte erneut versuchen.' })
     }
@@ -118,7 +123,8 @@ export function SortPref({ menu, profile, onChange }) {
     <div>
       <div className="sort-actions">
         <button className="btn btn-secondary" onClick={sortByPopularity}>Nach Häufigkeit sortieren</button>
-        <button className="btn btn-secondary" onClick={() => apply([], 'Alphabetisch sortiert.')}>Alphabetisch sortieren</button>
+        <button className="btn btn-secondary" onClick={() => isDefault ? apply([], 'Alphabetisch sortiert.') : sortBy(byName, 'Alphabetisch sortiert.')}>Alphabetisch sortieren</button>
+        {!isDefault && <button className="btn btn-secondary" onClick={() => apply([], 'Standard-Reihenfolge übernommen.')}>Standard-Reihenfolge</button>}
       </div>
       <p className="sort-message" role="status">
         {message?.text}

@@ -450,6 +450,11 @@ async function start() {
     res.json({ success: true });
   });
 
+  // Standard-Reihenfolge der Artikel für alle, leer = alphabetisch
+  async function itemOrder() {
+    return JSON.parse(await security.getSetting(db, 'item_order') || '[]');
+  }
+
   app.get('/api/menu', async (req, res) => {
     const list = await offerLists.activeOfferList(db);
     const items = await db.all(`SELECT i.id, i.name, i.price, i.available, i.note_options, i.option_prices, i.color, c.id as category_id, c.name as category
@@ -463,6 +468,10 @@ async function start() {
       const noteOptions = splitOptions(it.note_options);
       cats[it.category_id].items.push({ id: it.id, name: it.name, price: it.price, available: !!it.available, noteOptions, variants: itemChoices.itemVariants(it), color: it.color || null });
     });
+    // Artikel ohne festen Platz, z. B. neue, bleiben alphabetisch am Ende
+    const place = new Map((await itemOrder()).map((id, i) => [id, i]));
+    const placeOf = it => place.get(it.id) ?? Number.MAX_SAFE_INTEGER;
+    for (const cat of Object.values(cats)) cat.items.sort((a, b) => placeOf(a) - placeOf(b));
     res.json(Object.values(cats));
   });
 
@@ -1361,7 +1370,8 @@ async function start() {
       tableNamesPosition: await tableNamesPosition(),
       autoPaidAll: await security.getSetting(db, 'auto_paid_all') === '1',
       optionRequired: await security.getSetting(db, 'option_required') === '1',
-      tourRepeatDays: await tourRepeatDays()
+      tourRepeatDays: await tourRepeatDays(),
+      itemOrder: await itemOrder()
     };
   }
 
@@ -1375,7 +1385,8 @@ async function start() {
 
   app.post('/api/admin/settings', async (req, res) => {
     try {
-      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll, optionRequired, tourRepeatDays: tourDays } = req.body || {};
+      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll, optionRequired, tourRepeatDays: tourDays, itemOrder: newItemOrder } = req.body || {};
+      const parsedItemOrder = newItemOrder === undefined ? null : staffProfiles.parseIds(newItemOrder);
       if (namesPosition !== undefined && namesPosition !== 'before' && namesPosition !== 'after') {
         return res.status(400).json({ error: 'tableNamesPosition muss before oder after sein' });
       }
@@ -1397,9 +1408,11 @@ async function start() {
       if (autoPaidAll !== undefined) await security.setSetting(db, 'auto_paid_all', autoPaidAll ? '1' : '0');
       if (optionRequired !== undefined) await security.setSetting(db, 'option_required', optionRequired ? '1' : '0');
       if (tourDays !== undefined) await security.setSetting(db, 'tour_repeat_days', String(tourDays));
+      if (parsedItemOrder) await security.setSetting(db, 'item_order', JSON.stringify(parsedItemOrder));
       if (namesPosition) await security.setSetting(db, 'table_names_position', namesPosition);
       res.json(await adminSettings());
     } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
       res.status(500).json({ error: 'db error' });
     }
   });
