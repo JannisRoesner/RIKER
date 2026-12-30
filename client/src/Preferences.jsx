@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { hasChoices, priceLabel, staffFetch } from './shared'
-import { mergeOrder, sortMenu } from './profile'
+import { MenuGrid } from './OrderParts'
+import { buttonColor, hasChoices, pickTextColor, priceLabel, staffFetch } from './shared'
+import { isSplit, mergeOrder, sortMenu } from './profile'
 
-export default function Preferences({ menu, profile, onChange, onStartTour }) {
+export default function Preferences({ menu, optionRequired, profile, onChange, onStartTour }) {
   return (
     <div className="prefs">
       <div className="panel">
@@ -11,12 +12,12 @@ export default function Preferences({ menu, profile, onChange, onStartTour }) {
         <button className="btn btn-secondary" onClick={onStartTour}>Anleitung starten</button>
       </div>
       <div className="panel">
-        <h3>Artikelfarben</h3>
-        <ColorPref profile={profile} onChange={onChange} />
-      </div>
-      <div className="panel">
         <h3>Artikel mit Auswahl</h3>
         <ChoicePref menu={menu} profile={profile} onChange={onChange} />
+      </div>
+      <div className="panel">
+        <h3>Artikelfarben</h3>
+        <ColorPref menu={menu} optionRequired={optionRequired} profile={profile} onChange={onChange} />
       </div>
       <div className="panel">
         <h3>Reihenfolge der Artikel</h3>
@@ -38,8 +39,83 @@ function Switch({ checked, onChange, children }) {
   )
 }
 
-export function ColorPref({ profile, onChange }) {
-  return <Switch checked={profile.itemColors} onChange={itemColors => onChange({ itemColors })}>Farbige Knöpfe</Switch>
+// Zeigt die echten Knöpfe wie beim Bestellen, ein Tipp öffnet die Farbauswahl
+export function ColorPref({ menu, optionRequired, profile, onChange, startOpen = false }) {
+  const [open, setOpen] = useState(startOpen)
+  const [editing, setEditing] = useState(null) // { item, button }
+  const { itemColors, buttonColors } = profile
+  const split = it => isSplit(profile, it)
+
+  function reset() {
+    if (confirm('Alle selbst gewählten Farben entfernen?')) onChange({ buttonColors: {} })
+  }
+
+  return (
+    <div>
+      <Switch checked={itemColors} onChange={on => onChange({ itemColors: on })}>Farbige Knöpfe</Switch>
+      {itemColors && !open && <button className="btn btn-secondary" onClick={() => setOpen(true)}>Eigene Farben wählen</button>}
+      {itemColors && open && (
+        <div className="color-pref">
+          <p className="muted hint">Tippe auf einen Knopf, um seine Farbe zu ändern. Hier wird nichts bestellt.</p>
+          <MenuGrid menu={sortMenu(menu, profile.itemOrder)} onAddItem={(item, choice, button) => setEditing({ item, button })}
+            showColors buttonColors={buttonColors} isSplit={split} optionRequired={optionRequired} />
+          {Object.keys(buttonColors).length > 0 && <button className="btn btn-ghost" onClick={reset}>Alle eigenen Farben entfernen</button>}
+        </div>
+      )}
+      {editing && (
+        <ColorDialog {...editing} split={split(editing.item)} buttonColors={buttonColors} onClose={() => setEditing(null)}
+          onSave={next => { onChange({ buttonColors: next }); setEditing(null) }} />
+      )}
+    </div>
+  )
+}
+
+const PALETTE = [
+  ['Rot', '#dc2626'], ['Orange', '#f97316'], ['Gelb', '#facc15'], ['Hellgrün', '#a3e635'], ['Grün', '#16a34a'], ['Türkis', '#14b8a6'],
+  ['Hellblau', '#38bdf8'], ['Blau', '#2563eb'], ['Lila', '#9333ea'], ['Rosa', '#f9a8d4'], ['Pink', '#db2777'], ['Braun', '#92400e']
+]
+
+function ColorDialog({ item, button, split, buttonColors, onClose, onSave }) {
+  const [color, setColor] = useState(buttonColors[button.colorKey]) // undefined = Standard, '' = ohne Farbe
+  const [forAll, setForAll] = useState(false)
+
+  // Neuer Stand aller Farben. Ein Eintrag für den ganzen Artikel ersetzt die seiner Knöpfe.
+  const next = { ...buttonColors }
+  if (forAll) for (const key of Object.keys(next)) if (key.split(':')[0] === String(item.id)) delete next[key]
+  const target = forAll ? String(item.id) : button.colorKey
+  if (color === undefined) delete next[target]
+  else next[target] = color
+  const shown = buttonColor(item, button, next)
+  const isCustom = !!color && !PALETTE.some(([, hex]) => hex === color)
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Farbe für ${button.name}`} onClick={e => e.stopPropagation()}>
+        <h3>Farbe für {button.name}</h3>
+        <div className="item color-sample" style={shown ? { background: shown, color: pickTextColor(shown) } : undefined}>{button.name}</div>
+        <div className="color-grid" role="group" aria-label="Farben">
+          {PALETTE.map(([name, hex]) => (
+            <button key={hex} type="button" className="swatch" aria-label={name} aria-pressed={color === hex} style={{ background: hex, color: pickTextColor(hex) }} onClick={() => setColor(hex)}>
+              {color === hex && <i className="fa-solid fa-check" aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+        <div className="color-options">
+          <button type="button" className={color === undefined ? 'active' : ''} aria-pressed={color === undefined} onClick={() => setColor(undefined)}>Standard</button>
+          <button type="button" className={color === '' ? 'active' : ''} aria-pressed={color === ''} onClick={() => setColor('')}>Ohne Farbe</button>
+          <label className={isCustom ? 'active' : ''}>
+            Andere …
+            <input type="color" aria-label="Andere Farbe" value={shown || '#4f46e5'} onChange={e => setColor(e.target.value)} />
+          </label>
+        </div>
+        {split && <Switch checked={forAll} onChange={setForAll}>Für alle Knöpfe von „{item.name}“</Switch>}
+        <div className="actions">
+          <button className="btn btn-primary" onClick={() => onSave(next)}>Speichern</button>
+          <button className="btn btn-ghost" onClick={onClose}>Abbrechen</button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 const CHOICE_MODES = [

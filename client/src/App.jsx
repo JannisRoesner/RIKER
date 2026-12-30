@@ -315,6 +315,7 @@ function StaffApp() {
                     menu={sortMenu(menu, profile.itemOrder)}
                     onAddItem={addItem}
                     showColors={profile.itemColors}
+                    buttonColors={profile.buttonColors}
                     isSplit={it => isSplit(profile, it)}
                     optionRequired={optionRequired}
                   />
@@ -329,7 +330,7 @@ function StaffApp() {
 
         {view === 'kitchen' && <Kitchen />}
         {view === 'service' && <Service />}
-        {view === 'prefs' && <Preferences menu={menu} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
+        {view === 'prefs' && <Preferences menu={menu} optionRequired={optionRequired} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
         {view === 'admin' && (adminAuthenticated
           ? <Admin key={adminVersion} onRefreshMenu={loadMenu} onLogout={logout} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}
@@ -344,7 +345,7 @@ function StaffApp() {
 
       {editing && <EditNotesModal item={editing} menu={menu} optionRequired={optionRequired} onCancel={cancelEdit} onSave={saveEdit} />}
 
-      {tourOpen && !showWaiterModal && <Tour menu={menu} profile={profile} onChange={updateProfile} onClose={closeTour} />}
+      {tourOpen && !showWaiterModal && <Tour menu={menu} optionRequired={optionRequired} profile={profile} onChange={updateProfile} onClose={closeTour} />}
     </div>
   )
 }

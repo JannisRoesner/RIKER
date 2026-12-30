@@ -8,6 +8,7 @@ const KEY = 'riker-profile'
 const DEFAULTS = {
   waiter: '',
   itemColors: true,
+  buttonColors: {}, // eigene Knopffarben, siehe buttonColor in shared.js
   choiceMode: 'dialog', // dialog | single | custom (dann zählt singleItems)
   singleItems: [],
   itemOrder: [], // Artikel-IDs, leer = Standard aus dem Admin-Bereich

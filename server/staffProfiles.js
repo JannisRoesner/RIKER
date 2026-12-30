@@ -8,6 +8,7 @@ const COOKIE = 'riker_profile';
 // Länger lassen Browser ein Cookie nicht zu; jeder Aufruf verlängert es
 const MAX_AGE_MS = 1000 * 60 * 60 * 24 * 400;
 const MAX_IDS = 2000;
+const MAX_COLORS = 1000;
 const CHOICE_MODES = ['dialog', 'single', 'custom'];
 
 function readId(req) {
@@ -24,18 +25,29 @@ function parseIds(value) {
   return [...new Set(value)];
 }
 
+// { "<Artikel>": Farbe, "<Artikel>:<Auswahl>": Farbe }, leer = bewusst ohne Farbe
+function parseColors(value) {
+  const entries = value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : null;
+  if (!entries || entries.length > MAX_COLORS || !entries.every(([key, color]) => /^\d{1,15}(:.{0,200})?$/.test(key) && typeof color === 'string' && /^(#[0-9a-f]{6})?$/i.test(color))) {
+    throw new InputError('Ungültige Knopffarben');
+  }
+  return Object.fromEntries(entries);
+}
+
 function parseTime(value) {
   if (!Number.isSafeInteger(value) || value < 0) throw new InputError('Ungültiger Zeitpunkt');
   return value;
 }
 
 function parseProfile(body) {
-  const { waiter, itemColors, choiceMode, singleItems, itemOrder, tourSeenAt, savedAt } = body || {};
+  // buttonColors fehlt bei Seiten, die noch von vor dem Update offen sind
+  const { waiter, itemColors, buttonColors = {}, choiceMode, singleItems, itemOrder, tourSeenAt, savedAt } = body || {};
   if (typeof itemColors !== 'boolean') throw new InputError('itemColors muss true oder false sein');
   if (!CHOICE_MODES.includes(choiceMode)) throw new InputError('Ungültige Einstellung für die Auswahl');
   return {
     waiter: cleanName(waiter),
     itemColors,
+    buttonColors: parseColors(buttonColors),
     choiceMode,
     singleItems: parseIds(singleItems),
     itemOrder: parseIds(itemOrder),

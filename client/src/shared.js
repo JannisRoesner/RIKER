@@ -53,13 +53,19 @@ export function hasChoices(item) {
 // Knöpfe eines Artikels. split: je Auswahl ein eigener, dazu einer ohne Auswahl,
 // falls sie freiwillig ist. choice ist dann schon die fertige Auswahl.
 export function itemButtons(item, split, optionRequired) {
-  const whole = { key: 'item', name: item.name, price: priceLabel(item) }
+  const whole = { key: 'item', colorKey: String(item.id), name: item.name, price: priceLabel(item) }
   if (!split || !hasChoices(item)) return [whole]
   if (item.variants?.length) {
     return item.variants.map(v => ({
-      key: v.name, name: `${item.name} ${v.name}`, price: v.price.toFixed(2) + '€', choice: { variant: v.name, price: v.price }
+      key: v.name, colorKey: `${item.id}:${v.name}`, name: `${item.name} ${v.name}`, price: v.price.toFixed(2) + '€', choice: { variant: v.name, price: v.price }
     }))
   }
-  const single = item.noteOptions.map(n => ({ ...whole, key: `option-${n}`, name: `${item.name} ${n}`, choice: { notes: n } }))
-  return optionRequired ? single : [{ ...whole, choice: {} }, ...single]
+  const single = item.noteOptions.map(n => ({ ...whole, key: `option-${n}`, colorKey: `${item.id}:${n}`, name: `${item.name} ${n}`, choice: { notes: n } }))
+  return optionRequired ? single : [{ ...whole, colorKey: `${item.id}:`, choice: {} }, ...single]
+}
+
+// Eigene Farbe des Knopfs, sonst die eigene des ganzen Artikels, sonst die aus
+// dem Admin-Bereich. '' heißt bewusst ohne Farbe.
+export function buttonColor(item, button, buttonColors) {
+  return buttonColors[button.colorKey] ?? buttonColors[item.id] ?? item.color
 }

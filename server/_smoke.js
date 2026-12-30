@@ -72,10 +72,10 @@ async function main() {
   check('PIN does not grant admin (401)', (await anon(base + '/api/admin/items', { headers: pinCookie })).status === 401);
 
   // --- Name und Ansicht der Bedienung ---
-  const profile = { waiter: 'Smoke\nMax', itemColors: false, choiceMode: 'custom', singleItems: [3, 3], itemOrder: [2, 1], tourSeenAt: 5, savedAt: 6 };
+  const profile = { waiter: 'Smoke\nMax', itemColors: false, buttonColors: { 3: '#facc15', '3:Käse': '', '3:': '#0000FF' }, choiceMode: 'custom', singleItems: [3, 3], itemOrder: [2, 1], tourSeenAt: 5, savedAt: 6 };
   const profileApi = (method, extraCookie, body) => anon(base + '/api/profile', { method, headers: { ...json, Cookie: `${pinCookie.Cookie}; ${extraCookie}` }, body: body && JSON.stringify(body) });
   check('new device has no profile', await (await profileApi('GET', '')).json() === null);
-  for (const bad of [{ itemColors: 'ja' }, { choiceMode: 'x' }, { itemOrder: ['1'] }, { singleItems: Array.from({ length: 2001 }, (_, i) => i) }, { tourSeenAt: -1 }]) {
+  for (const bad of [{ itemColors: 'ja' }, { buttonColors: { 3: 'red' } }, { buttonColors: { x: '#ffffff' } }, { buttonColors: ['#ffffff'] }, { choiceMode: 'x' }, { itemOrder: ['1'] }, { singleItems: Array.from({ length: 2001 }, (_, i) => i) }, { tourSeenAt: -1 }]) {
     check(`invalid profile rejected (400) ${Object.keys(bad)}`, (await profileApi('PUT', '', { ...profile, ...bad })).status === 400);
   }
   r = await profileApi('PUT', '', profile);
@@ -86,6 +86,8 @@ async function main() {
   await profileApi('PUT', profileCookie, { ...profile, waiter: 'Smoke Eva' });
   check('profile update keeps the device', (await (await profileApi('GET', profileCookie)).json()).waiter === 'Smoke Eva');
   check('other device does not see it', await (await profileApi('GET', `riker_profile=${'x'.repeat(22)}`)).json() === null);
+  await profileApi('PUT', profileCookie, { ...profile, buttonColors: undefined });
+  check('page from before button colors can still save', JSON.stringify((await (await profileApi('GET', profileCookie)).json()).buttonColors) === '{}');
   const profileDb = await open({ filename: DB_FILE, driver: sqlite3.Database });
   await profileDb.run('DELETE FROM staff_profiles WHERE id = ?', profileCookie.split('=')[1]);
   await profileDb.close();

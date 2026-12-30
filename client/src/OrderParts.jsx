@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { cartLine, hasChoices, itemButtons, pickTextColor, splitNotes } from './shared'
+import { buttonColor, cartLine, hasChoices, itemButtons, pickTextColor, splitNotes } from './shared'
 
 // Bausteine für Bestellen und Bezahlen. Kasse, Selbstbestellung und Anleitung
 // (Tour.jsx) nutzen dieselben, damit die Anleitung immer zur Kasse passt.
@@ -58,8 +58,9 @@ export function TableHeaderChip({ value, onChange }) {
 }
 
 // Ohne showColors neutral, so auch immer in der Selbstbestellung der Gäste.
+// buttonColors: eigene Farben der Bedienung.
 // isSplit(item): Artikel mit Auswahl als einzelne Knöpfe statt mit Auswahlfenster.
-export function MenuGrid({ menu, onAddItem, showColors = false, isSplit = () => false, optionRequired = false, pulseId }) {
+export function MenuGrid({ menu, onAddItem, showColors = false, buttonColors = {}, isSplit = () => false, optionRequired = false, pulseId }) {
   return (
     <div className="menu-grid">
       {menu.map(cat => (
@@ -74,23 +75,23 @@ export function MenuGrid({ menu, onAddItem, showColors = false, isSplit = () => 
               width: '100%'
             }}
           >
-            {cat.items.flatMap(it => {
-              const color = showColors ? it.color : null
+            {cat.items.flatMap(it => itemButtons(it, isSplit(it), optionRequired).map(b => {
+              const color = showColors ? buttonColor(it, b, buttonColors) : null
               const colorStyle = color
                 ? { width: '100%', background: color, color: pickTextColor(color), borderColor: 'transparent' }
                 : { width: '100%' }
-              return itemButtons(it, isSplit(it), optionRequired).map(b => (
+              return (
                 <button
                   key={`${it.id}-${b.key}`}
                   className={`item ${it.id === pulseId ? 'pulse' : ''}`}
-                  onClick={() => onAddItem(it, b.choice)}
+                  onClick={() => onAddItem(it, b.choice, b)}
                   style={colorStyle}
                 >
                   <div>{b.name}</div>
                   <small style={color ? { color: pickTextColor(color), opacity: 0.85 } : undefined}>{b.price}</small>
                 </button>
-              ))
-            })}
+              )
+            }))}
           </div>
         </div>
       ))}

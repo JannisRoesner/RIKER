@@ -23,13 +23,13 @@ const STEPS = [
   { title: 'Tisch wählen', practice: true, Step: TableStep },
   { title: 'Bestellen', practice: true, Step: OrderStep },
   { title: 'Bezahlen', practice: true, Step: PayStep },
-  { title: 'Farbige Knöpfe', Step: ColorStep },
   { title: 'Artikel mit Auswahl', Step: ChoiceStep },
+  { title: 'Farbige Knöpfe', Step: ColorStep },
   { title: 'Reihenfolge der Artikel', Step: SortStep },
   { title: 'Alles bereit', Step: Done }
 ]
 
-export default function Tour({ menu, profile, onChange, onClose }) {
+export default function Tour({ menu, optionRequired, profile, onChange, onClose }) {
   const [index, setIndex] = useState(0)
   const [table, setTable] = useState('5')
   // Übungsschritte heben „Weiter“ erst hervor, wenn die Übung geschafft ist
@@ -58,7 +58,7 @@ export default function Tour({ menu, profile, onChange, onClose }) {
         </div>
       </div>
       <div className="tour-body" ref={bodyRef}>
-        <Step key={index} menu={menu} profile={profile} onChange={onChange} table={table}
+        <Step key={index} menu={menu} optionRequired={optionRequired} profile={profile} onChange={onChange} table={table}
           onTable={number => { setTable(number); go(index + 1) }} onDone={() => setDone(true)} />
       </div>
       <div className="tour-nav">
@@ -154,12 +154,14 @@ function PayStep({ table, onDone }) {
   )
 }
 
-function ColorStep({ profile, onChange }) {
+function ColorStep({ menu, optionRequired, profile, onChange }) {
   return (
     <>
-      <Hint>Sollen die Artikel farbig sein? Darunter siehst du, wie es aussieht.</Hint>
-      <div className="panel"><ColorPref profile={profile} onChange={onChange} /></div>
-      <Preview menu={DEMO_MENU} profile={profile} />
+      <Hint>
+        {!profile.itemColors && 'Schalte die Farben ein, wenn du Artikel daran schneller erkennst.'}
+        {profile.itemColors && 'Gib jedem Knopf die Farbe, die du dir merkst. Bei einzelnen Knöpfen geht das auch je Sorte.'}
+      </Hint>
+      <div className="panel"><ColorPref menu={menu} optionRequired={optionRequired} profile={profile} onChange={onChange} startOpen /></div>
     </>
   )
 }
