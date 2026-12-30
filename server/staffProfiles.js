@@ -40,14 +40,15 @@ function parseTime(value) {
 }
 
 function parseProfile(body) {
-  // buttonColors fehlt bei Seiten, die noch von vor dem Update offen sind
-  const { waiter, itemColors, buttonColors = {}, choiceMode, singleItems, itemOrder, tourSeenAt, savedAt } = body || {};
+  // buttonColors und fixedTable fehlen bei Seiten, die noch von vor dem Update offen sind
+  const { waiter, itemColors, buttonColors = {}, fixedTable = '', choiceMode, singleItems, itemOrder, tourSeenAt, savedAt } = body || {};
   if (typeof itemColors !== 'boolean') throw new InputError('itemColors muss true oder false sein');
   if (!CHOICE_MODES.includes(choiceMode)) throw new InputError('Ungültige Einstellung für die Auswahl');
   return {
     waiter: cleanName(waiter),
     itemColors,
     buttonColors: parseColors(buttonColors),
+    fixedTable: cleanName(fixedTable),
     choiceMode,
     singleItems: parseIds(singleItems),
     itemOrder: parseIds(itemOrder),

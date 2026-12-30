@@ -198,6 +198,7 @@ function Done() {
   return (
     <div className="tour-text">
       <p>Dein Name und deine Einstellungen sind auf diesem Gerät gespeichert.</p>
+      <p>Stehst du fest an der Theke? Schalte unter „Meine Ansicht“ den Thekenmodus ein, dann musst du keinen Tisch mehr wählen.</p>
       <p>Ändern kannst du alles im Menü unter „Meine Ansicht“. Dort startest du auch diese Anleitung noch einmal.</p>
     </div>
   )
