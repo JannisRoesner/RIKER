@@ -48,12 +48,12 @@ async function main() {
 
   // --- Access control ---
   for (const [method, url] of [
-    ['GET', '/api/orders'], ['GET', '/api/tables'], ['GET', '/api/tables/1/items'], ['GET', '/api/settlements'],
+    ['GET', '/api/orders'], ['GET', '/api/profile'], ['PUT', '/api/profile'], ['GET', '/api/item-popularity'], ['GET', '/api/tables'], ['GET', '/api/tables/1/items'], ['GET', '/api/settlements'],
     ['GET', '/api/station-info'], ['POST', '/api/orders'], ['POST', '/api/orders/1/pay'], ['POST', '/api/orders/1/pay-items'],
     ['POST', '/api/orders/1/printed'], ['POST', '/api/orders/1/complete'], ['POST', '/api/settlements/1/complete'],
     ['POST', '/api/tables/1/pay-items'], ['POST', '/api/admin/pin'], ['POST', '/api/admin/legal']
   ]) {
-    r = await anon(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
+    r = await anon(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : '{}' });
     check(`${method} ${url} rejects anonymous (401)`, r.status === 401, `status=${r.status}`);
   }
   const json = { 'Content-Type': 'application/json' };
@@ -70,6 +70,25 @@ async function main() {
   check('PIN login', r.status === 200);
   check('PIN grants orders', (await anon(base + '/api/orders?status=open', { headers: pinCookie })).status === 200);
   check('PIN does not grant admin (401)', (await anon(base + '/api/admin/items', { headers: pinCookie })).status === 401);
+
+  // --- Name und Ansicht der Bedienung ---
+  const profile = { waiter: 'Smoke\nMax', itemColors: false, choiceMode: 'custom', singleItems: [3, 3], itemOrder: [2, 1], tourSeenAt: 5, savedAt: 6 };
+  const profileApi = (method, extraCookie, body) => anon(base + '/api/profile', { method, headers: { ...json, Cookie: `${pinCookie.Cookie}; ${extraCookie}` }, body: body && JSON.stringify(body) });
+  check('new device has no profile', await (await profileApi('GET', '')).json() === null);
+  for (const bad of [{ itemColors: 'ja' }, { choiceMode: 'x' }, { itemOrder: ['1'] }, { singleItems: Array.from({ length: 2001 }, (_, i) => i) }, { tourSeenAt: -1 }]) {
+    check(`invalid profile rejected (400) ${Object.keys(bad)}`, (await profileApi('PUT', '', { ...profile, ...bad })).status === 400);
+  }
+  r = await profileApi('PUT', '', profile);
+  const profileCookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  check('profile saved with long-lived cookie', r.status === 200 && /^riker_profile=.{22}$/.test(profileCookie) && /Max-Age=34560000/.test(r.headers.get('set-cookie')) && /HttpOnly/i.test(r.headers.get('set-cookie')));
+  const expectedProfile = JSON.stringify({ ...profile, waiter: 'Smoke Max', singleItems: [3] });
+  check('profile comes back', await (await profileApi('GET', profileCookie)).text() === expectedProfile);
+  await profileApi('PUT', profileCookie, { ...profile, waiter: 'Smoke Eva' });
+  check('profile update keeps the device', (await (await profileApi('GET', profileCookie)).json()).waiter === 'Smoke Eva');
+  check('other device does not see it', await (await profileApi('GET', `riker_profile=${'x'.repeat(22)}`)).json() === null);
+  const profileDb = await open({ filename: DB_FILE, driver: sqlite3.Database });
+  await profileDb.run('DELETE FROM staff_profiles WHERE id = ?', profileCookie.split('=')[1]);
+  await profileDb.close();
 
   // --- Impressum und Datenschutz ---
   const readLegal = async () => (await anon(base + '/api/legal')).json();
@@ -169,6 +188,21 @@ async function main() {
   const settingsAfter = await readSettings();
   check('table sort leaves guest setting alone', settingsAfter.tableNamesPosition === 'after' && settingsAfter.guestOrderingEnabled === settingsBefore.guestOrderingEnabled);
   await saveSettings({ tableNamesPosition: settingsBefore.tableNamesPosition });
+  for (const days of [-1, 366, 1.5, '7']) check(`tour interval ${days} rejected (400)`, (await saveSettings({ tourRepeatDays: days })).status === 400);
+  await saveSettings({ tourRepeatDays: 14 });
+  check('tour interval is public', (await (await anon(base + '/api/settings')).json()).tourRepeatDays === 14);
+  await saveSettings({ tourRepeatDays: settingsBefore.tourRepeatDays });
+
+  // --- Standard-Reihenfolge der Artikel ---
+  const menuIds = async () => (await (await anon(base + '/api/menu')).json()).map(c => c.items.map(i => i.id));
+  await saveSettings({ itemOrder: [] });
+  const alphabetical = await menuIds();
+  const sortable = alphabetical.findIndex(ids => ids.length > 1);
+  const lastItem = alphabetical[sortable]?.at(-1);
+  await saveSettings({ itemOrder: [99999999, lastItem] });
+  check('default order moves an item first, rest stays', JSON.stringify(await menuIds()) === JSON.stringify(alphabetical.map((ids, i) => i === sortable ? [lastItem, ...ids.slice(0, -1)] : ids)));
+  check('invalid default order rejected (400)', (await saveSettings({ itemOrder: ['x'] })).status === 400);
+  await saveSettings({ itemOrder: settingsBefore.itemOrder });
   for (const id of testTableIds) await fetch(base + `/api/admin/tables/${id}`, { method: 'DELETE' });
 
   // --- Guest order flow ---
@@ -307,6 +341,8 @@ async function main() {
     check('variant for item without own prices rejected (400)', (await postOrder({ tableNumber: firstTable.number, items: [{ id: firstItem.id, qty: 1, variant: 'Lachs' }] })).status === 400);
     r = await orderBun([{ variant: 'Lachs', notes: 'ohne Zwiebeln', price: 0.01 }, { variant: 'Käse', qty: 3 }]);
     const bunOrder = await r.json();
+    const popular = await (await fetch(base + '/api/item-popularity')).json();
+    check('popularity counts pieces per item', popular.find(p => p.id === bun)?.qty === 4);
     check('order total uses variant prices', r.status === 200 && bunOrder.total === 13.5, `total=${bunOrder.total}`);
     const bunFeed = (await (await fetch(base + '/api/orders?status=open')).json()).find(x => x.id === bunOrder.id);
     const lineOf = (name) => bunFeed.items.find(i => i.name === name);

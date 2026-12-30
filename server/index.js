@@ -20,6 +20,7 @@ const security = require('./security');
 const { getLegal, saveLegal } = require('./legal');
 const offerLists = require('./offerLists');
 const itemChoices = require('./itemChoices');
+const staffProfiles = require('./staffProfiles');
 const { ORDERED_NAME_SQL } = itemChoices;
 const { InputError, MAX_GUEST_QTY, MAX_QTY, cleanName, cleanText, parseItems, splitOptions } = require('./orderInput');
 
@@ -295,6 +296,7 @@ async function start() {
   }
 
   await offerLists.initOfferLists(db);
+  await staffProfiles.initStaffProfiles(db);
 
   await security.initAdminPassword(db, process.env.ADMIN_PASSWORD);
   const sessionStore = new security.SqliteSessionStore(db);
@@ -448,6 +450,11 @@ async function start() {
     res.json({ success: true });
   });
 
+  // Standard-Reihenfolge der Artikel für alle, leer = alphabetisch
+  async function itemOrder() {
+    return JSON.parse(await security.getSetting(db, 'item_order') || '[]');
+  }
+
   app.get('/api/menu', async (req, res) => {
     const list = await offerLists.activeOfferList(db);
     const items = await db.all(`SELECT i.id, i.name, i.price, i.available, i.note_options, i.option_prices, i.color, c.id as category_id, c.name as category
@@ -461,6 +468,10 @@ async function start() {
       const noteOptions = splitOptions(it.note_options);
       cats[it.category_id].items.push({ id: it.id, name: it.name, price: it.price, available: !!it.available, noteOptions, variants: itemChoices.itemVariants(it), color: it.color || null });
     });
+    // Artikel ohne festen Platz, z. B. neue, bleiben alphabetisch am Ende
+    const place = new Map((await itemOrder()).map((id, i) => [id, i]));
+    const placeOf = it => place.get(it.id) ?? Number.MAX_SAFE_INTEGER;
+    for (const cat of Object.values(cats)) cat.items.sort((a, b) => placeOf(a) - placeOf(b));
     res.json(Object.values(cats));
   });
 
@@ -692,12 +703,51 @@ async function start() {
     }
   });
 
+  // Name und Ansicht der Bedienung auf diesem Gerät
+  app.get('/api/profile', requireStaff, async (req, res) => {
+    try {
+      res.json(await staffProfiles.readProfile(db, req, res));
+    } catch (err) {
+      console.error('GET /api/profile', err);
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
+  app.put('/api/profile', requireStaff, async (req, res) => {
+    try {
+      res.json(await staffProfiles.saveProfile(db, req, res));
+    } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
+      console.error('PUT /api/profile', err);
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
+  // Verkaufte Stück je Artikel in den letzten Bestellungen, für „Nach Häufigkeit sortieren“
+  const POPULARITY_ORDERS = 300;
+  app.get('/api/item-popularity', requireStaff, async (req, res) => {
+    try {
+      res.json(await db.all(`SELECT item_id AS id, SUM(qty) AS qty FROM order_items
+        WHERE order_id IN (SELECT id FROM orders ORDER BY id DESC LIMIT ${POPULARITY_ORDERS}) GROUP BY item_id`));
+    } catch (err) {
+      console.error('GET /api/item-popularity', err);
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
+  // Nach so vielen Tagen erscheint die Anleitung erneut, 0 = nur beim ersten Mal
+  const MAX_TOUR_DAYS = 365;
+  async function tourRepeatDays() {
+    return Number(await security.getSetting(db, 'tour_repeat_days') ?? 30);
+  }
+
   // Public settings (feature flags visible to clients)
   app.get('/api/settings', async (req, res) => {
     try {
       res.json({
         guestOrderingEnabled: await security.getSetting(db, 'guest_ordering_enabled') === '1',
-        optionRequired: await security.getSetting(db, 'option_required') === '1'
+        optionRequired: await security.getSetting(db, 'option_required') === '1',
+        tourRepeatDays: await tourRepeatDays()
       });
     } catch (err) {
       res.status(500).json({ error: 'db error' });
@@ -1319,7 +1369,9 @@ async function start() {
       guestOrderingEnabled: await security.getSetting(db, 'guest_ordering_enabled') === '1',
       tableNamesPosition: await tableNamesPosition(),
       autoPaidAll: await security.getSetting(db, 'auto_paid_all') === '1',
-      optionRequired: await security.getSetting(db, 'option_required') === '1'
+      optionRequired: await security.getSetting(db, 'option_required') === '1',
+      tourRepeatDays: await tourRepeatDays(),
+      itemOrder: await itemOrder()
     };
   }
 
@@ -1333,7 +1385,8 @@ async function start() {
 
   app.post('/api/admin/settings', async (req, res) => {
     try {
-      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll, optionRequired } = req.body || {};
+      const { guestOrderingEnabled, tableNamesPosition: namesPosition, autoPaidAll, optionRequired, tourRepeatDays: tourDays, itemOrder: newItemOrder } = req.body || {};
+      const parsedItemOrder = newItemOrder === undefined ? null : staffProfiles.parseIds(newItemOrder);
       if (namesPosition !== undefined && namesPosition !== 'before' && namesPosition !== 'after') {
         return res.status(400).json({ error: 'tableNamesPosition muss before oder after sein' });
       }
@@ -1343,6 +1396,9 @@ async function start() {
       if (optionRequired !== undefined && typeof optionRequired !== 'boolean') {
         return res.status(400).json({ error: 'optionRequired muss true oder false sein' });
       }
+      if (tourDays !== undefined && !(Number.isInteger(tourDays) && tourDays >= 0 && tourDays <= MAX_TOUR_DAYS)) {
+        return res.status(400).json({ error: `Bitte eine ganze Zahl von 0 bis ${MAX_TOUR_DAYS} eingeben.` });
+      }
       if (typeof guestOrderingEnabled === 'boolean') {
         await db.run(
           'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -1351,9 +1407,12 @@ async function start() {
       }
       if (autoPaidAll !== undefined) await security.setSetting(db, 'auto_paid_all', autoPaidAll ? '1' : '0');
       if (optionRequired !== undefined) await security.setSetting(db, 'option_required', optionRequired ? '1' : '0');
+      if (tourDays !== undefined) await security.setSetting(db, 'tour_repeat_days', String(tourDays));
+      if (parsedItemOrder) await security.setSetting(db, 'item_order', JSON.stringify(parsedItemOrder));
       if (namesPosition) await security.setSetting(db, 'table_names_position', namesPosition);
       res.json(await adminSettings());
     } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
       res.status(500).json({ error: 'db error' });
     }
   });

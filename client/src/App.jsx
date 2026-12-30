@@ -1,8 +1,12 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import logo from './bildmarke.png'
 import Admin, { CategoryKindsSetup } from './Admin'
 import { LegalLinks, PrivacyPage } from './Legal'
-import { cartLine, pickTextColor, priceLabel, splitNotes, staffFetch } from './shared'
+import { Cart, EditNotesModal, InlineTableGrid, MenuGrid, PayPanel, TableHeaderChip, orderLines, useCart } from './OrderParts'
+import Preferences from './Preferences'
+import Tour from './Tour'
+import { isSplit, sortMenu, useProfile } from './profile'
+import { cartLine, staffFetch } from './shared'
 
 function WaiterLoginModal({ onWaiterSet }) {
   const [name, setName] = useState('')
@@ -10,7 +14,6 @@ function WaiterLoginModal({ onWaiterSet }) {
   function handleSubmit(e) {
     e.preventDefault()
     if (name.trim()) {
-      localStorage.setItem('waiter', name.trim())
       onWaiterSet(name.trim())
     }
   }
@@ -122,125 +125,6 @@ function LoginDialog({ onSuccess, adminOnly = false, pinSet = true }) {
   )
 }
 
-// Always-visible touch grid: one tap selects a table (no extra "Tisch wählen" step)
-function InlineTableGrid({ tables, value, onSelect, title = 'Tisch wählen', subtitle = 'Tippe auf einen Tisch, um direkt zu bestellen.' }) {
-  const [page, setPage] = useState(0)
-  const pageSize = 40
-  const totalPages = Math.max(1, Math.ceil(tables.length / pageSize))
-  const currentPage = Math.min(page, totalPages - 1)
-  const slice = tables.slice(currentPage * pageSize, currentPage * pageSize + pageSize)
-
-  return (
-    <div className="panel">
-      <h2 style={{ marginBottom: 4 }}>{title}</h2>
-      <div className="muted" style={{ marginBottom: 12 }}>{subtitle}</div>
-      {tables.length === 0 ? (
-        <div className="muted">Keine Tische angelegt.</div>
-      ) : (
-        <>
-          <div className="table-grid">
-            {slice.map(t => (
-              <button
-                key={t.id}
-                className={`table-btn ${String(value) === String(t.number) ? 'active' : ''}`}
-                onClick={() => onSelect(t.number)}
-              >
-                <div className="num">{t.number}</div>
-              </button>
-            ))}
-          </div>
-          {totalPages > 1 && (
-            <div className="pager">
-              <button className="btn btn-ghost btn-sm" disabled={currentPage === 0} onClick={() => setPage(p => Math.max(0, p - 1))}>Zurück</button>
-              <span className="muted">Seite {currentPage + 1} / {totalPages}</span>
-              <button className="btn btn-ghost btn-sm" disabled={currentPage === totalPages - 1} onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}>Weiter</button>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
-// Compact header chip showing the active table with a quick "Ändern" action
-function TableHeaderChip({ value, onChange }) {
-  return (
-    <div className="table-chip">
-      <div className="table-chip-info">
-        <span className="muted">Aktueller Tisch</span>
-        <strong className="table-chip-num">Tisch {value}</strong>
-      </div>
-      <button className="btn btn-ghost btn-sm" onClick={() => onChange('')}>Ändern</button>
-    </div>
-  )
-}
-
-// Ohne showColors neutral, so auch immer in der Selbstbestellung der Gäste
-function MenuGrid({ menu, onAddItem, showColors = false }) {
-  return (
-    <div className="menu-grid">
-      {menu.map(cat => (
-        <div key={cat.id} className="category">
-          <h3>{cat.name}</h3>
-          <div
-            className="items"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 6,
-              width: '100%'
-            }}
-          >
-            {cat.items.map(it => {
-              const color = showColors ? it.color : null
-              const colorStyle = color
-                ? { width: '100%', background: color, color: pickTextColor(color), borderColor: 'transparent' }
-                : { width: '100%' }
-              return (
-                <button
-                  key={it.id}
-                  className="item"
-                  onClick={() => onAddItem(it)}
-                  style={colorStyle}
-                >
-                  <div>{it.name}</div>
-                  <small style={color ? { color: pickTextColor(color), opacity: 0.85 } : undefined}>{priceLabel(it)}</small>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function Cart({ items, onRemove, onSubmit, onEditNotes, table }) {
-  const total = items.reduce((s, it) => s + it.price * it.qty, 0)
-  return (
-    <div className="panel" style={{minWidth:280}}>
-      <h2>Bestellung Tischnr {table}</h2>
-      <ul>
-        {items.map((it, idx) => (
-          <li key={idx}>
-            <div style={{flex:1}}>
-              {it.qty}× {cartLine(it).name}
-              <div className="muted" style={{fontSize:12,marginTop:2}}>{(it.price * it.qty).toFixed(2)}€</div>
-              {cartLine(it).notes && <div className="muted" style={{fontSize:12,marginTop:2}}>{cartLine(it).notes}</div>}
-            </div>
-            <div style={{display:'flex',gap:4}}>
-              <button className="btn btn-ghost btn-sm" onClick={() => onEditNotes(idx)} title="Notizen bearbeiten">✏️</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => onRemove(idx)}>✕</button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <div className="total">Summe: {total.toFixed(2)}€</div>
-      <button className="btn btn-primary btn-block" disabled={items.length===0 || !table} onClick={() => onSubmit()}>Bestellung abschicken</button>
-    </div>
-  )
-}
-
 export default function App() {
   // Lightweight path routing: /<Tischnummer> opens the guest self-order view.
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
@@ -253,32 +137,26 @@ export default function App() {
 }
 
 function StaffApp() {
-  const [waiter, setWaiter] = useState(null)
-  const [showWaiterModal, setShowWaiterModal] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const [table, setTable] = useState('')
   const [menu, setMenu] = useState([])
-  const [cart, setCart] = useState([])
-  const [editingItem, setEditingItem] = useState(null) // {index} or {newItem} for editing notes
-  const [optionRequired, setOptionRequired] = useState(false)
+  const { cart, clear: clearCart, addItem, removeItem, editItem, editing, cancelEdit, saveEdit } = useCart()
+  const [settings, setSettings] = useState(null) // null = noch nicht geladen
+  const [tourOpen, setTourOpen] = useState(false)
   const [view, setView] = useState('order')
   const [tables, setTables] = useState([])
   const [navOpen, setNavOpen] = useState(false)
-  // Gilt nur für dieses Gerät; ohne Eintrag sind die Farben an
-  const [showColors, setShowColors] = useState(() => localStorage.getItem('itemColors') !== 'off')
   const [adminAuthenticated, setAdminAuthenticated] = useState(false)
   const [staffAuthenticated, setStaffAuthenticated] = useState(null) // null = wird geprüft
   const [pinSet, setPinSet] = useState(true)
   const [adminVersion, setAdminVersion] = useState(0) // lädt den Admin-Bereich neu
+  const { profile, updateProfile, profileReady } = useProfile(!!staffAuthenticated)
+  const { waiter } = profile
+  const optionRequired = !!settings?.optionRequired
+  const showWaiterModal = renaming || (profileReady && !waiter)
+  const tourChecked = useRef(false)
 
   useEffect(() => {
-    // Load waiter from localStorage
-    const savedWaiter = localStorage.getItem('waiter')
-    if (savedWaiter) {
-      setWaiter(savedWaiter)
-    } else {
-      setShowWaiterModal(true)
-    }
-
     fetch('api/auth/status').then(r => r.json()).then(applyLogin).catch(() => setStaffAuthenticated(false))
 
     const onExpired = () => { setAdminAuthenticated(false); setStaffAuthenticated(false) }
@@ -294,12 +172,22 @@ function StaffApp() {
 
   // Bei jedem neuen Tisch, damit auch dauerhaft offene Geräte Änderungen mitbekommen
   useEffect(() => {
-    if (staffAuthenticated && view === 'order') loadMenu()
+    if (staffAuthenticated && (view === 'order' || view === 'prefs')) loadMenu()
   }, [staffAuthenticated, view, table])
+
+  // Anleitung beim ersten Aufruf und danach alle X Tage (Admin → Einstellungen).
+  // Nur einmal je Aufruf der Seite, damit sie nie mitten im Kassieren erscheint.
+  useEffect(() => {
+    if (tourChecked.current || !staffAuthenticated || !profileReady || !waiter || !settings) return
+    tourChecked.current = true
+    const { tourSeenAt } = profile
+    const days = settings.tourRepeatDays
+    if (!tourSeenAt || (days > 0 && Date.now() - tourSeenAt > days * 24 * 60 * 60 * 1000)) setTourOpen(true)
+  }, [staffAuthenticated, profileReady, waiter, settings])
 
   function loadMenu() {
     fetch('api/menu').then(r => r.ok ? r.json() : Promise.reject()).then(setMenu).catch(() => {})
-    fetch('api/settings').then(r => r.ok ? r.json() : Promise.reject()).then(d => setOptionRequired(!!d.optionRequired)).catch(() => {})
+    fetch('api/settings').then(r => r.ok ? r.json() : Promise.reject()).then(setSettings).catch(() => {})
   }
 
   function applyLogin(status) {
@@ -326,12 +214,19 @@ function StaffApp() {
   }
 
   function handleWaiterSet(name) {
-    setWaiter(name)
-    setShowWaiterModal(false)
+    updateProfile({ waiter: name })
+    setRenaming(false)
   }
 
-  function changeWaiter() {
-    setShowWaiterModal(true)
+  function openTour() {
+    setNavOpen(false)
+    setTourOpen(true)
+  }
+
+  function closeTour() {
+    updateProfile({ tourSeenAt: Date.now() })
+    setTourOpen(false)
+    setView('order')
   }
 
   function changeTable(newTable) {
@@ -339,65 +234,9 @@ function StaffApp() {
     if (cart.length > 0) {
       const ok = confirm('Tisch wechseln? Der aktuelle Warenkorb wird geleert.')
       if (!ok) return;
-      setCart([])
+      clearCart()
     }
     setTable(newTable)
-  }
-
-  function addItem(menuItem) {
-    if (!table) {
-      alert('Bitte zuerst einen Tisch wählen.')
-      return
-    }
-    
-    // If item has note options, open the modal first before adding to cart
-    if (menuItem.variants?.length > 0 || menuItem.noteOptions?.length > 0) {
-      const newItem = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions, variants: menuItem.variants }
-      setEditingItem({ newItem })
-      return
-    }
-    
-    setCart(c => {
-      const idx = c.findIndex(it => it.id === menuItem.id && (it.notes||'') === '')
-      if (idx >= 0) {
-        return c.map((it,i) => i===idx ? { ...it, qty: it.qty + 1 } : it)
-      }
-      return [...c, { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions || [] }]
-    })
-  }
-
-  function removeItem(idx) {
-    setCart(c => c.filter((_, i) => i !== idx))
-  }
-
-  function startEditNotes(idx) {
-    setEditingItem({ index: idx })
-  }
-
-  function saveNotes({ notes, variant, price }) {
-    if (editingItem === null) return
-    
-    // If editing a new item (not yet in cart), add it now with the notes
-    if (editingItem.newItem) {
-      const itemWithNotes = { ...editingItem.newItem, notes, variant, price }
-      setCart(c => {
-        const idx = c.findIndex(it => it.id === itemWithNotes.id && it.variant === itemWithNotes.variant && (it.notes||'') === (itemWithNotes.notes||''))
-        if (idx >= 0) {
-          return c.map((it,i) => i===idx ? { ...it, qty: it.qty + 1 } : it)
-        }
-        return [...c, itemWithNotes]
-      })
-    } else {
-      // Editing existing cart item
-      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes, variant, price } : it))
-    }
-    setEditingItem(null)
-  }
-
-  function toggleColors(next) {
-    setShowColors(next)
-    if (next) localStorage.removeItem('itemColors')
-    else localStorage.setItem('itemColors', 'off')
   }
 
   function changeView(v) {
@@ -406,19 +245,12 @@ function StaffApp() {
   }
 
   async function submitOrder() {
-    // Group identical items (same id + notes) into single lines
-    const grouped = []
-    for (const i of cart) {
-      const keyIndex = grouped.findIndex(g => g.id === i.id && g.variant === i.variant && (g.notes||'') === (i.notes||''))
-      if (keyIndex >= 0) { grouped[keyIndex].qty += i.qty }
-      else { grouped.push({ id: i.id, qty: i.qty, notes: i.notes, variant: i.variant }) }
-    }
-    const body = { tableNumber: table, items: grouped, waiter }
+    const body = { tableNumber: table, items: orderLines(cart), waiter }
     const res = await staffFetch('api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) { loadMenu(); alert(data.error || 'Bestellung fehlgeschlagen'); return }
     alert('Bestellung gesendet — Nr. ' + data.id + '\nSumme: ' + data.total.toFixed(2) + '€' + (data.paid ? '\n\nAutomatisch als bezahlt markiert. Bitte jetzt kassieren!' : ''))
-    setCart([])
+    clearCart()
     // Nach dem Abschicken Tisch automatisch leeren
     setTable('')
   }
@@ -449,7 +281,7 @@ function StaffApp() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 16, whiteSpace: 'nowrap' }}>
                 <span className="muted waiter-label" style={{ fontSize: 12 }}>Bedienung:</span>
                 <strong className="waiter-name">{waiter}</strong>
-                <button className="btn btn-ghost btn-sm" onClick={changeWaiter} title="Namen ändern">✏️</button>
+                <button className="btn btn-ghost btn-sm" onClick={() => setRenaming(true)} title="Namen ändern">✏️</button>
               </div>
             )}
             <button
@@ -466,11 +298,14 @@ function StaffApp() {
             <button className={`tab ${view==='service'?'active':''}`} onClick={() => changeView('service')}>Bezahlen</button>
             <button className={`tab ${view==='kitchen'?'active':''}`} onClick={() => changeView('kitchen')}>Küche</button>
             <button className={`tab ${view==='admin'?'active':''}`} onClick={() => changeView('admin')}>Admin</button>
+            <button className={`tab ${view==='prefs'?'active':''}`} onClick={() => changeView('prefs')} title="Meine Ansicht" aria-label="Meine Ansicht">
+              <i className="fa-solid fa-sliders" aria-hidden="true" /> <span className="nav-switch-text">Meine Ansicht</span>
+            </button>
             <label className="switch-row nav-switch" title="Eigene Farben der Artikel auf diesem Gerät anzeigen">
               <i className="fa-solid fa-palette" aria-hidden="true" />
               <span className="nav-switch-text">Artikelfarben</span>
               <span className="switch">
-                <input type="checkbox" aria-label="Artikelfarben" checked={showColors} onChange={e => toggleColors(e.target.checked)} />
+                <input type="checkbox" aria-label="Artikelfarben" checked={profile.itemColors} onChange={e => updateProfile({ itemColors: e.target.checked })} />
                 <span className="slider" />
               </span>
             </label>
@@ -484,8 +319,14 @@ function StaffApp() {
               <div>
                 <TableHeaderChip value={table} onChange={changeTable} />
                 <div className="layout">
-                  <MenuGrid menu={menu} onAddItem={addItem} showColors={showColors} />
-                  <Cart items={cart} onRemove={removeItem} onEditNotes={startEditNotes} onSubmit={submitOrder} table={table} />
+                  <MenuGrid
+                    menu={sortMenu(menu, profile.itemOrder)}
+                    onAddItem={addItem}
+                    showColors={profile.itemColors}
+                    isSplit={it => isSplit(profile, it)}
+                    optionRequired={optionRequired}
+                  />
+                  <Cart items={cart} onRemove={removeItem} onEditNotes={editItem} onSubmit={submitOrder} table={table} />
                 </div>
               </div>
             ) : (
@@ -496,6 +337,7 @@ function StaffApp() {
 
         {view === 'kitchen' && <Kitchen />}
         {view === 'service' && <Service />}
+        {view === 'prefs' && <Preferences menu={menu} profile={profile} onChange={updateProfile} onStartTour={openTour} />}
         {view === 'admin' && (adminAuthenticated
           ? <Admin key={adminVersion} onRefreshMenu={loadMenu} onLogout={logout} />
           : <LoginDialog adminOnly onSuccess={applyLogin} />)}
@@ -506,85 +348,11 @@ function StaffApp() {
         <WaiterLoginModal onWaiterSet={handleWaiterSet} />
       )}
 
-      {adminAuthenticated && !showWaiterModal && <CategoryKindsSetup onSaved={() => setAdminVersion(v => v + 1)} />}
+      {adminAuthenticated && !showWaiterModal && !tourOpen && <CategoryKindsSetup onSaved={() => setAdminVersion(v => v + 1)} />}
 
-      {editingItem && (
-        <EditNotesModal
-          item={editingItem.newItem ? editingItem.newItem : cart[editingItem.index]}
-          menu={menu}
-          optionRequired={optionRequired}
-          onCancel={() => setEditingItem(null)}
-          onSave={saveNotes}
-        />
-      )}
-    </div>
-  )
-}
+      {editing && <EditNotesModal item={editing} menu={menu} optionRequired={optionRequired} onCancel={cancelEdit} onSave={saveEdit} />}
 
-function EditNotesModal({ item, menu, optionRequired, onCancel, onSave }) {
-  // Aus dem aktuellen Menü, falls sich die Optionen seit dem Antippen geändert haben
-  const current = menu.flatMap(c => c.items).find(it => it.id === item.id)
-  const noteOptions = current?.noteOptions || item.noteOptions || []
-  const variants = current?.variants || item.variants || []
-  // Bei eigenen Preisen bestimmt genau eine Auswahl den Preis, sonst gehen auch mehrere
-  const single = variants.length > 0
-  const choices = single ? variants : noteOptions.map(name => ({ name }))
-  const isChoice = name => choices.some(c => c.name === name)
-  // Hat das Produkt erst seit eben eigene Preise, steht die Auswahl noch in den Notizen
-  const inNotes = item.variant ? [] : splitNotes(item.notes).filter(isChoice)
-  const [selected, setSelected] = useState(() => single && item.variant ? [item.variant].filter(isChoice) : single ? inNotes.slice(0, 1) : inNotes)
-  const [text, setText] = useState(() => splitNotes(item.notes).filter(n => !inNotes.includes(n)).join(', '))
-  const [error, setError] = useState('')
-  const required = optionRequired && choices.length > 0
-
-  function toggle(name) {
-    setSelected(s => s.includes(name) ? s.filter(n => n !== name) : single ? [name] : [...s, name])
-    setError('')
-  }
-
-  function save() {
-    if ((single || required) && !selected.some(isChoice)) {
-      setError('Bitte hier zuerst etwas auswählen.')
-      return
-    }
-    const variant = single ? variants.find(v => v.name === selected[0]) : undefined
-    const notes = [...(single ? [] : selected), text.trim()].filter(Boolean).join(', ')
-    onSave({ notes, variant: variant?.name, price: variant ? variant.price : current?.price ?? item.price })
-  }
-
-  return (
-    <div className="modal-backdrop" onClick={onCancel}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>{choices.length > 0 ? 'Auswahl' : 'Sonderwünsche'} für {item.name}</h3>
-        {choices.length > 0 && (
-          <div style={{marginBottom: 16}}>
-            <div className={`choices ${error ? 'invalid' : ''}`} role="group" aria-label="Auswahl">
-              {choices.map(c => (
-                <button key={c.name} type="button" aria-pressed={selected.includes(c.name)}
-                  className={selected.includes(c.name) ? 'active' : ''} onClick={() => toggle(c.name)}>
-                  <i className={`fa-solid ${selected.includes(c.name) ? 'fa-circle-check' : 'fa-circle'}`} aria-hidden="true" />
-                  <span>{c.name}</span>
-                  {single && <strong>{c.price.toFixed(2)}€</strong>}
-                </button>
-              ))}
-            </div>
-            {error && <p className="form-error" role="alert">{error}</p>}
-          </div>
-        )}
-        <div>
-          <label htmlFor="extra-notes">Zusätzliche Notizen (freiwillig)</label>
-          <textarea
-            id="extra-notes"
-            value={text}
-            onChange={e => setText(e.target.value)}
-            placeholder="z.B. ohne Zwiebeln, extra scharf, ohne Eis..."
-          />
-        </div>
-        <div className="actions">
-          <button className="btn btn-primary" onClick={save}>Speichern</button>
-          <button className="btn btn-ghost" onClick={onCancel}>Abbrechen</button>
-        </div>
-      </div>
+      {tourOpen && !showWaiterModal && <Tour menu={menu} profile={profile} onChange={updateProfile} onClose={closeTour} />}
     </div>
   )
 }
@@ -655,7 +423,6 @@ function Service() {
   const [tables, setTables] = useState([])
   const [table, setTable] = useState('')
   const [items, setItems] = useState([])
-  const [selected, setSelected] = useState(new Set())
   const [paying, setPaying] = useState(false)
 
   useEffect(() => {
@@ -663,27 +430,11 @@ function Service() {
   }, [])
 
   useEffect(() => {
-    if (!table) { setItems([]); setSelected(new Set()); return }
-    staffFetch(`/api/tables/${encodeURIComponent(table)}/items`).then(r=>r.json()).then(rows => { 
-      setItems(rows); 
-      setSelected(new Set()) 
-    })
+    if (!table) { setItems([]); return }
+    staffFetch(`/api/tables/${encodeURIComponent(table)}/items`).then(r=>r.json()).then(setItems)
   }, [table])
 
-  function toggle(id) {
-    setSelected(s => { const c = new Set([...s]); if (c.has(id)) c.delete(id); else c.add(id); return c; })
-  }
-
-  const allSelected = items.length > 0 && items.every(it => selected.has(it.id))
-
-  function toggleAll() {
-    setSelected(allSelected ? new Set() : new Set(items.map(it => it.id)))
-  }
-
-  const total = items.reduce((sum, it) => selected.has(it.id) ? sum + it.price : sum, 0)
-
-  async function paySelected() {
-    const ids = Array.from(selected)
+  async function pay(ids) {
     // Doppeltippen würde bei Teilmengen eine zweite Einheit bezahlen
     if (!table || ids.length === 0 || paying) return
     setPaying(true)
@@ -695,7 +446,7 @@ function Service() {
       }
       // reload items
       const rows = await (await staffFetch(`/api/tables/${encodeURIComponent(table)}/items`)).json()
-      setItems(rows); setSelected(new Set())
+      setItems(rows)
     } catch {
       alert('Bezahlen fehlgeschlagen')
     } finally {
@@ -718,35 +469,7 @@ function Service() {
   return (
     <div>
       <TableHeaderChip value={table} onChange={setTable} />
-      <div className="panel">
-        <h2>Bezahlen — Tisch bezahlen</h2>
-        <div className="pay-head">
-          <div></div>
-          <div className="muted">Artikel</div>
-          <div className="muted align-right">Preis</div>
-        </div>
-        <ul className="pay-list">
-          {items.map(it => (
-            <li key={it.id} onClick={() => toggle(it.id)} style={{cursor:'pointer'}}>
-              {/* Umschalten übernimmt der Klick auf die Zeile, ein eigener Handler würde doppelt umschalten */}
-              <input type="checkbox" checked={selected.has(it.id)} readOnly />
-              <div className="pay-desc">
-                <div className="line">
-                  <span className="badge">#{it.order_id}</span>
-                  <span>1× {it.name}</span>
-                </div>
-                {it.notes ? <div className="muted" style={{fontSize:12}}>{it.notes}</div> : null}
-              </div>
-              <div className="pay-price">{it.price.toFixed(2)}€</div>
-            </li>
-          ))}
-        </ul>
-        <div className="pay-actions">
-          <button className="btn btn-secondary" onClick={toggleAll} disabled={items.length===0 || paying}>{allSelected ? 'Alles abwählen' : 'Alles auswählen'}</button>
-          <strong className="pay-total">Summe: {total.toFixed(2)}€</strong>
-          <button className="btn btn-primary" onClick={paySelected} disabled={selected.size===0 || paying}>Bezahlen</button>
-        </div>
-      </div>
+      <PayPanel items={items} onPay={pay} paying={paying} />
     </div>
   )
 }
@@ -755,8 +478,7 @@ function GuestOrder({ tableNumber }) {
   const [enabled, setEnabled] = useState(null) // null = loading
   const [menu, setMenu] = useState([])
   const [name, setName] = useState('')
-  const [cart, setCart] = useState([])
-  const [editingItem, setEditingItem] = useState(null)
+  const { cart, clear: clearCart, addItem, removeItem, editItem, editing, cancelEdit, saveEdit } = useCart()
   const [optionRequired, setOptionRequired] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState(null)
@@ -772,56 +494,19 @@ function GuestOrder({ tableNumber }) {
     setEnabled(!!settings.guestOrderingEnabled)
   }
 
-  function addItem(menuItem) {
-    if (menuItem.variants?.length > 0 || menuItem.noteOptions?.length > 0) {
-      const item = { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions, variants: menuItem.variants }
-      setEditingItem({ newItem: item })
-      return
-    }
-    setCart(c => {
-      const idx = c.findIndex(it => it.id === menuItem.id && (it.notes || '') === '')
-      if (idx >= 0) return c.map((it, i) => i === idx ? { ...it, qty: it.qty + 1 } : it)
-      return [...c, { id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: 1, notes: '', noteOptions: menuItem.noteOptions || [] }]
-    })
-  }
-
-  function removeItem(idx) { setCart(c => c.filter((_, i) => i !== idx)) }
-  function startEditNotes(idx) { setEditingItem({ index: idx }) }
-
-  function saveNotes({ notes, variant, price }) {
-    if (editingItem === null) return
-    if (editingItem.newItem) {
-      const itemWithNotes = { ...editingItem.newItem, notes, variant, price }
-      setCart(c => {
-        const idx = c.findIndex(it => it.id === itemWithNotes.id && it.variant === itemWithNotes.variant && (it.notes || '') === (itemWithNotes.notes || ''))
-        if (idx >= 0) return c.map((it, i) => i === idx ? { ...it, qty: it.qty + 1 } : it)
-        return [...c, itemWithNotes]
-      })
-    } else {
-      setCart(c => c.map((it, i) => i === editingItem.index ? { ...it, notes, variant, price } : it))
-    }
-    setEditingItem(null)
-  }
-
   async function submit() {
     if (!name.trim() || cart.length === 0) return
     setSubmitting(true)
     try {
-      const grouped = []
-      for (const i of cart) {
-        const k = grouped.findIndex(g => g.id === i.id && g.variant === i.variant && (g.notes || '') === (i.notes || ''))
-        if (k >= 0) grouped[k].qty += i.qty
-        else grouped.push({ id: i.id, qty: i.qty, notes: i.notes, variant: i.variant })
-      }
       const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tableNumber, items: grouped, guest: true, customerName: name.trim() })
+        body: JSON.stringify({ tableNumber, items: orderLines(cart), guest: true, customerName: name.trim() })
       })
       const data = await res.json()
       if (!res.ok) { load().catch(() => {}); alert(data.error || 'Bestellung fehlgeschlagen'); return }
       setDone({ id: data.id, total: data.total })
-      setCart([])
+      clearCart()
     } catch {
       alert('Bestellung fehlgeschlagen')
     } finally {
@@ -890,7 +575,7 @@ function GuestOrder({ tableNumber }) {
                         {cartLine(it).notes && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{cartLine(it).notes}</div>}
                       </div>
                       <div style={{ display: 'flex', gap: 4 }}>
-                        <button className="btn btn-ghost btn-sm" onClick={() => startEditNotes(idx)} title="Notizen">✏️</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => editItem(idx)} title="Notizen">✏️</button>
                         <button className="btn btn-ghost btn-sm" onClick={() => removeItem(idx)}>✕</button>
                       </div>
                     </li>
@@ -908,15 +593,7 @@ function GuestOrder({ tableNumber }) {
         <LegalLinks />
       </main>
 
-      {editingItem && (
-        <EditNotesModal
-          item={editingItem.newItem ? editingItem.newItem : cart[editingItem.index]}
-          menu={menu}
-          optionRequired={optionRequired}
-          onCancel={() => setEditingItem(null)}
-          onSave={saveNotes}
-        />
-      )}
+      {editing && <EditNotesModal item={editing} menu={menu} optionRequired={optionRequired} onCancel={cancelEdit} onSave={saveEdit} />}
     </div>
   )
 }

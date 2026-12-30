@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { LegalPanel } from './Legal'
+import { SortPref } from './Preferences'
 import { pickTextColor, priceLabel, staffFetch } from './shared'
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
@@ -128,7 +129,7 @@ function ProductsSection({ onRefreshMenu }) {
     return load()
   }
 
-  const tabs = [['items', 'Produkte'], ['categories', 'Kategorien'], ['offers', 'Angebotslisten'], ['files', 'Import und Export']]
+  const tabs = [['items', 'Produkte'], ['categories', 'Kategorien'], ['order', 'Reihenfolge'], ['offers', 'Angebotslisten'], ['files', 'Import und Export']]
 
   return (
     <div className="panel">
@@ -151,6 +152,7 @@ function ProductsSection({ onRefreshMenu }) {
       {items && tab === 'items' && <OptionRequiredSwitch />}
       {items && tab === 'items' && <ItemList items={items} categories={categories} offers={offers} onChanged={changed} />}
       {items && tab === 'categories' && <CategoryList items={items} categories={categories} onChanged={changed} />}
+      {items && tab === 'order' && <DefaultOrder items={items} />}
       {items && tab === 'offers' && <OfferLists items={items} offers={offers} onChanged={changed} />}
       {offers && tab === 'files' && <ProductFiles lists={offers.lists} onChanged={changed} />}
     </div>
@@ -202,6 +204,32 @@ function groupByCategory(items) {
     else groups.push({ id: it.category_id, name: it.category, items: [it] })
   }
   return groups
+}
+
+function DefaultOrder({ items }) {
+  const [itemOrder, setItemOrder] = useState(null) // null = noch nicht geladen
+  const [error, setError] = useState('')
+  const saving = useRef(Promise.resolve())
+
+  useEffect(() => {
+    send('api/admin/settings', 'GET').then(s => setItemOrder(s.itemOrder)).catch(() => setError('Reihenfolge konnte nicht geladen werden. Bitte die Seite neu laden.'))
+  }, [])
+
+  // Nacheinander speichern, damit bei schnellem Ziehen der letzte Stand gilt
+  function change({ itemOrder: next }) {
+    setItemOrder(next)
+    saving.current = saving.current
+      .then(() => send('api/admin/settings', 'POST', { itemOrder: next }))
+      .then(() => setError(''), () => setError('Reihenfolge konnte nicht gespeichert werden. Bitte erneut versuchen.'))
+  }
+
+  return (
+    <div className="default-order">
+      <p className="muted offer-intro">Gilt für alle Bedienungen und für die Selbstbestellung. Wer unter „Meine Ansicht“ selbst sortiert hat, behält seine Reihenfolge.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {itemOrder && <SortPref isDefault menu={groupByCategory(items.filter(it => it.category_id))} profile={{ itemOrder }} onChange={change} />}
+    </div>
+  )
 }
 
 function ItemList({ items, categories, offers, onChanged }) {
@@ -1009,6 +1037,7 @@ function SettingsSection() {
     <>
       <PinPanel />
       <GuestPanel />
+      <TourPanel />
       <div className="panel">
         <h3>Admin-Passwort</h3>
         <ActionRow title="Passwort ändern" text="Danach müssen sich alle anderen Geräte neu anmelden.">
@@ -1018,6 +1047,43 @@ function SettingsSection() {
       <LegalPanel staffFetch={staffFetch} />
       {showPasswordDialog && <PasswordChangeDialog onClose={() => setShowPasswordDialog(false)} />}
     </>
+  )
+}
+
+function TourPanel() {
+  const [days, setDays] = useState('')
+  const [result, setResult] = useState(null) // { ok, text }
+
+  useEffect(() => {
+    send('api/admin/settings', 'GET').then(s => setDays(String(s.tourRepeatDays)))
+      .catch(() => setResult({ text: 'Einstellung konnte nicht geladen werden. Bitte die Seite neu laden.' }))
+  }, [])
+
+  async function save(e) {
+    e.preventDefault()
+    try {
+      // Leer wäre als Zahl 0 und würde die Wiederholung still abschalten
+      const saved = await send('api/admin/settings', 'POST', { tourRepeatDays: days.trim() ? Number(days) : -1 })
+      setDays(String(saved.tourRepeatDays))
+      setResult({ ok: true, text: 'Gespeichert.' })
+    } catch (err) {
+      setResult({ text: err.message })
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h3>Anleitung für Bedienungen</h3>
+      <p className="muted" style={{ marginTop: 0 }}>Erscheint beim ersten Aufruf und danach alle paar Tage wieder. Name und eigene Einstellungen bleiben dabei erhalten.</p>
+      <form className="entry-form" onSubmit={save} noValidate>
+        <label htmlFor="tour-days">Erneut zeigen nach so vielen Tagen (0 = nie wieder)</label>
+        <div className="list-toolbar">
+          <input id="tour-days" type="number" min="0" max="365" inputMode="numeric" value={days} onChange={e => { setDays(e.target.value); setResult(null) }} />
+          <button type="submit" className="btn btn-primary">Speichern</button>
+        </div>
+        <p className={result?.ok ? 'form-done' : 'form-error'} role="status">{result?.text}</p>
+      </form>
+    </div>
   )
 }
 

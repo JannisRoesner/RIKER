@@ -95,3 +95,10 @@ CREATE TABLE IF NOT EXISTS offer_list_hidden (
   item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   PRIMARY KEY (list_id, item_id)
 );
+
+-- Name und Ansicht der Bedienungen, je Gerät (Cookie riker_profile)
+CREATE TABLE IF NOT EXISTS staff_profiles (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  used_at INTEGER NOT NULL
+);
