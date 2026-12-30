@@ -593,3 +593,48 @@ ul.offer-lists { margin:0 0 22px }
 .choice-head span:first-child { flex:1 }
 .choice-head span:last-child { flex:0 0 158px }
 .choice-editor .form-error { margin:0 }
+
+/* ---- Meine Ansicht ---- */
+.prefs { display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; max-width:720px; margin:0 auto }
+.prefs-intro { margin-top:0 }
+.pref-switch { justify-content:space-between; min-height:44px }
+.pref-switch > span:first-child { min-width:0; overflow-wrap:anywhere }
+.pref-switch .switch { flex-shrink:0 }
+.pref-switch small { display:block; font-weight:normal }
+.pref-items { margin-top:16px }
+.pref-items .pref-switch { padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.06); color:var(--text) }
+.prefs .choices small, .tour .choices small { display:block; margin-top:2px; opacity:0.8 }
+.sort-actions { display:flex; flex-wrap:wrap; gap:8px }
+.sort-actions .btn { flex:1 1 200px }
+.sort-message { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:10px 0 0; color:#6ee7b7 }
+.sort-message:empty { display:none }
+.sort-category h4 { margin:18px 0 6px; color:var(--muted) }
+.drag-list { display:flex; flex-direction:column; gap:6px }
+.drag-row { display:flex; align-items:center; gap:10px; padding-left:14px; border-radius:10px; background:var(--card); border:1px solid rgba(255,255,255,0.08) }
+.drag-row.dragging { background:var(--primary); border-color:transparent; box-shadow:var(--shadow) }
+.drag-row.dragging small, .drag-row.dragging .drag-handle { color:#fff }
+.drag-name { flex:1; min-width:0; overflow-wrap:anywhere }
+/* touch-action: sonst scrollt die Seite, statt den Artikel zu ziehen */
+.drag-handle { flex:0 0 56px; height:48px; border:none; border-radius:10px; background:transparent; color:var(--muted); font-size:18px; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none }
+
+/* ---- Anleitung ---- */
+.tour { position:fixed; inset:0; z-index:1500; display:flex; flex-direction:column; background:var(--bg) }
+.tour-head, .tour-body, .tour-nav { width:100%; max-width:760px; margin:0 auto; padding-left:14px; padding-right:14px }
+.tour-head { padding-top:calc(12px + env(safe-area-inset-top)); padding-bottom:8px }
+.tour-progress { display:flex; gap:4px }
+.tour-progress span { flex:1; height:4px; border-radius:4px; background:rgba(255,255,255,0.15) }
+.tour-progress span.active { background:var(--primary) }
+.tour-title { display:flex; align-items:center; gap:8px; min-height:36px; margin-top:10px }
+.tour-title h2 { margin:0; font-size:20px }
+.tour-title .btn { margin-left:auto }
+.tour-body { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-bottom:14px }
+.tour-body .panel { box-shadow:none }
+.tour-hint { position:sticky; top:0; z-index:20; margin:0 0 12px; padding:12px 14px; border-radius:12px; background:#312e81; color:#fff; line-height:1.4 }
+.tour-text { font-size:17px; line-height:1.55 }
+.tour-ok { color:var(--success) }
+.tour-preview { margin:12px 0 }
+.tour-nav { display:flex; gap:10px; padding-top:10px; padding-bottom:calc(12px + env(safe-area-inset-bottom)); border-top:1px solid rgba(255,255,255,0.1) }
+.tour-nav .btn { min-height:48px }
+.tour-nav .btn:last-child { flex:1 }
+.pulse, .pulse-submit .btn-primary { animation:pulse 1.4s ease-in-out infinite }
+@keyframes pulse { 50% { box-shadow:0 0 0 5px rgba(165,180,252,0.75) } }

@@ -45,3 +45,21 @@ export function priceLabel(item) {
   const min = Math.min(...prices)
   return (min === Math.max(...prices) ? '' : 'ab ') + min.toFixed(2) + '€'
 }
+
+export function hasChoices(item) {
+  return (item.variants?.length || item.noteOptions?.length || 0) > 0
+}
+
+// Knöpfe eines Artikels. split: je Auswahl ein eigener, dazu einer ohne Auswahl,
+// falls sie freiwillig ist. choice ist dann schon die fertige Auswahl.
+export function itemButtons(item, split, optionRequired) {
+  const whole = { key: 'item', name: item.name, price: priceLabel(item) }
+  if (!split || !hasChoices(item)) return [whole]
+  if (item.variants?.length) {
+    return item.variants.map(v => ({
+      key: v.name, name: `${item.name} ${v.name}`, price: v.price.toFixed(2) + '€', choice: { variant: v.name, price: v.price }
+    }))
+  }
+  const single = item.noteOptions.map(n => ({ ...whole, key: `option-${n}`, name: `${item.name} ${n}`, choice: { notes: n } }))
+  return optionRequired ? single : [{ ...whole, choice: {} }, ...single]
+}
